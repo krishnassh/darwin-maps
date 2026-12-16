@@ -1,0 +1,2 @@
+HSPLcom/darwinmaps/app/**->**(**)**
+Lcom/darwinmaps/app/**;

@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the changelog needs history and earlier tags
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # The server inside the app is built from server/.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.9.4"
+
+      # One APK per architecture and a universal one.
+      - name: Build APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          IFS=. read -r major minor patch <<< "${version%%-*}"
+          export VERSION_NAME="$version"
+          export VERSION_CODE=$((10#${major:-0} * 10000 + 10#${minor:-0} * 100 + 10#${patch:-0}))
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            export KEYSTORE="$RUNNER_TEMP/release.keystore"
+            base64 -d <<< "$KEYSTORE_BASE64" > "$KEYSTORE"
+          else
+            echo "::warning::No KEYSTORE_BASE64 secret; signing with a throwaway key. Updates will not install over this APK."
+          fi
+          gradle assembleRelease
+          for apk in app/build/outputs/apk/release/app-*-release.apk; do
+            abi="${apk##*/app-}"
+            cp "$apk" "darwin-maps-${GITHUB_REF_NAME#v}-${abi%-release.apk}.apk"
+          done
+
+      - name: Write changelog from commits and merges
+        run: |
+          if previous=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null); then
+            range="$previous..$GITHUB_REF_NAME"
+          else
+            range="$GITHUB_REF_NAME"
+          fi
+          git log --format='- %s (%h)' "$range" > changelog.md
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" darwin-maps-*.apk --title "$GITHUB_REF_NAME" --notes-file changelog.md --verify-tag
