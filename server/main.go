@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/krishnassh/darwin-maps-server/maps"
 )
 
 var language = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$`)
@@ -135,7 +133,7 @@ func main() {
 		}
 		styles = data
 	}
-	source := maps.New()
+	source := newDetail()
 	h := handler(apple{"https://maps.apple.com", http.DefaultClient}, source, styles)
 	// The Android app runs this as a child process and talks to it over its input and output.
 	if os.Getenv("EMBEDDED") != "" {

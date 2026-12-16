@@ -1,0 +1,88 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/krishnassh/darwin-maps-server/mapkit"
+	"github.com/krishnassh/darwin-maps-server/maps"
+)
+
+// Apple has footprints at this zoom wherever it has them at all.
+const buildingZoom = 15
+
+// detail is the maps.Maps tile source with what it leaves out: a tile of its own for
+// buildings.
+type detail struct {
+	*maps.Maps
+	client *mapkit.Client
+
+	mu      sync.Mutex
+	key     string
+	expires time.Time
+}
+
+func newDetail() *detail {
+	return &detail{Maps: maps.New(), client: mapkit.NewClient()}
+}
+
+func (d *detail) Tile(ctx context.Context, tint, kind string, z, x, y int) ([]byte, error) {
+	if kind != "building" {
+		return d.Maps.Tile(ctx, tint, kind, z, x, y)
+	}
+	if z != buildingZoom || x < 0 || y < 0 || x >= 1<<z || y >= 1<<z {
+		return nil, maps.ErrAddress
+	}
+	key, err := d.accessKey()
+	if err != nil {
+		return nil, err
+	}
+	data, err := d.client.WithContext(ctx).Tile(key, "light", kind, z, x, y)
+	if err != nil {
+		return nil, redact(err, key)
+	}
+	found, err := decodeBuildings(data)
+	if err != nil {
+		return nil, err
+	}
+	return encodeBuildings(found), nil
+}
+
+func (d *detail) accessKey() (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if time.Until(d.expires) > time.Minute {
+		return d.key, nil
+	}
+	token, err := d.client.FetchToken()
+	if err != nil {
+		return "", err
+	}
+	keys, err := d.client.Bootstrap(token)
+	if err != nil {
+		return "", err
+	}
+	// The key starts with the Unix time it expires at.
+	prefix, _, _ := strings.Cut(keys.AccessKey, "_")
+	unix, err := strconv.ParseInt(prefix, 10, 64)
+	if err != nil {
+		unix = time.Now().Add(10 * time.Minute).Unix()
+	}
+	d.key, d.expires = keys.AccessKey, time.Unix(unix, 0)
+	return d.key, nil
+}
+
+// redacted is an error with the access key, which can be in a request's address, taken out.
+type redacted string
+
+func (r redacted) Error() string { return string(r) }
+
+func redact(err error, key string) error {
+	text := string(bytes.ReplaceAll([]byte(err.Error()), []byte(key), []byte("REDACTED")))
+	escaped := strings.NewReplacer("=", "%3D", "+", "%2B", "/", "%2F").Replace(key)
+	return redacted(strings.ReplaceAll(text, escaped, "REDACTED"))
+}

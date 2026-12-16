@@ -21,7 +21,7 @@ type basemap interface {
 
 // revision is part of tiles' addresses. Changing it with what they hold stops the map
 // using ones it has kept from before.
-const revision = "2"
+const revision = "3"
 
 // base is the address this server was reached at, which styles have to spell out.
 func base(r *http.Request) string {
@@ -56,7 +56,7 @@ func addBasemap(mux *http.ServeMux, source basemap) {
 		if tint == "satellite" {
 			style, err = maps.SatelliteStyle(base(r) + "/v1/raster/" + revision)
 		} else {
-			style, err = maps.Style(base(r)+"/v1/tiles/"+revision+"/"+tint, tint)
+			style, err = vectorStyle(base(r)+"/v1/tiles/"+revision+"/"+tint, tint)
 		}
 		if err != nil {
 			fail(w, r, http.StatusNotFound, "There is no such map style.")
