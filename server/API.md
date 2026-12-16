@@ -104,7 +104,8 @@ line. No results is `{"places": []}` with status 200.
 - `distance` is in metres and `duration` in seconds.
 - `name` and `note` are optional.
 - `geometry` needs at least two points, detailed enough to follow the roads. The app treats
-  a position more than about 40 m from this line as off the route and asks for a new one.
+  readings that keep moving away, more than about 50 m from this line (30 m cycling, 20 m
+  walking), as leaving the route and asks for a new one.
 - `steps` are in order. `at` is the index into `geometry` where the manoeuvre happens.
 - `instruction` is shown and spoken as written. Steps without one are ignored.
 - `type` picks the arrow: `STRAIGHT`, `ARRIVE`, `LEFT_TURN`, `RIGHT_TURN`, `SLIGHT_LEFT`,

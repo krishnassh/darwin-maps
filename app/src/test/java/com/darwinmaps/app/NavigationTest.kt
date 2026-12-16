@@ -54,9 +54,58 @@ class NavigationTest {
     @Test
     fun noticesLeavingTheRoute() {
         val navigator = Navigator(route, "driving")
-        assertFalse(navigator.update(0.005, 0.005).offRoute)
-        assertFalse(navigator.update(0.005, 0.005).offRoute)
-        assertTrue(navigator.update(0.005, 0.005).offRoute)
+        navigator.update(0.002, 0.000)
+        // One wild reading leaves the arrow on the road.
+        val stray = navigator.update(0.0025, 0.002, speed = 10.0)
+        assertFalse(stray.offRoute)
+        assertEquals(0.000, stray.lng, 1e-9)
+        // The same one again says nothing more.
+        repeat(20) { assertFalse(navigator.update(0.0025, 0.002, speed = 10.0).offRoute) }
+        // Readings that keep moving away do.
+        val last = (3..8).map { navigator.update(0.0025, it * 0.001, speed = 10.0) }.last()
+        assertTrue(last.offRoute)
+        assertEquals(0.008, last.lng, 1e-9)
+    }
+
+    @Test
+    fun neverSlipsBackwards() {
+        val navigator = Navigator(route, "driving")
+        val there = navigator.update(0.005, 0.000).along!!
+        assertEquals(there, navigator.update(0.0049, 0.0001).along!!, 0.0)
+        // Standing still, neither does it creep forwards.
+        assertEquals(there, navigator.update(0.00505, 0.000, 10.0, speed = 0.0).along!!, 0.0)
+        assertTrue(navigator.update(0.0052, 0.000, 10.0, speed = 8.0).along!! > there)
+    }
+
+    @Test
+    fun keepsToTheWayOutWhereTheRouteComesBack() {
+        // About 1.1 km north and back again, 11 m to the east.
+        val there = RouteParser.parse(
+            """{"routes": [{"geometry": [[0, 0], [0, 0.01], [0.0001, 0.01], [0.0001, 0]]}]}"""
+        ).single()
+        val navigator = Navigator(there, "driving")
+        navigator.update(0.001, 0.0)
+        val fix = navigator.update(0.002, 0.00009)
+        assertEquals(0.0, fix.bearing, 0.5)
+        assertEquals(0.0, fix.lng, 1e-9)
+    }
+
+    @Test
+    fun ignoresRepeatedPointsForTheBearing() {
+        val doubled = RouteParser.parse(
+            """{"routes": [{"geometry": [[0, 0], [0.01, 0], [0.01, 0], [0.02, 0]]}]}"""
+        ).single()
+        assertEquals(90.0, doubled.bearingAt(doubled.points[1].offset), 0.5)
+    }
+
+    @Test
+    fun takesTheBetterReading() {
+        val second = 1_000_000_000L
+        // A rough network position right after a good satellite one.
+        assertFalse(betterFix(40f, second, 0f, 5f, 0, 0f))
+        // The same once the good one has grown old.
+        assertTrue(betterFix(40f, 10 * second, 0f, 5f, 0, 0f))
+        assertFalse(betterFix(5f, 0, 0f, 5f, second, 0f))
     }
 
     @Test

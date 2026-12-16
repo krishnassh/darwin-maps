@@ -78,18 +78,26 @@ fun NavigationOverlay(
                 navigator.update(route.points.first().lat, route.points.first().lng)
             })
 
-        var satelliteAt = 0L
-        val steady = SteadyFix(known)
+        var last = known
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                // Rough network positions only fill in while GPS has nothing.
-                val now = SystemClock.elapsedRealtime()
-                if (location.provider == LocationManager.GPS_PROVIDER) satelliteAt = now
-                else if (satelliteAt != 0L && now - satelliteAt < 30_000) return
+                // Rough network positions only count while GPS has nothing better.
+                val previous = last
+                if (previous != null && !betterFix(
+                        location.accuracy, location.elapsedRealtimeNanos, location.speed,
+                        previous.accuracy, previous.elapsedRealtimeNanos, previous.speed,
+                    )
+                ) return
+                last = location
                 speed = location.speed
-                if (!steady.accept(location)) return
                 show(navigator.update(
-                    location.latitude, location.longitude, location.accuracy.toDouble()))
+                    location.latitude,
+                    location.longitude,
+                    location.accuracy.toDouble(),
+                    location.speed.toDouble().takeIf { location.hasSpeed() },
+                    location.bearing.toDouble()
+                        .takeIf { location.hasBearing() && location.speed >= 0.7f },
+                ))
             }
 
             // Needed on Android 10 and older, where these have no default.
