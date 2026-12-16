@@ -9,7 +9,7 @@ position, detects leaving the route and speaks the prompts, so the server does n
 - The app includes this server and runs it on the phone. With `EMBEDDED` set it opens no
   port: each line on its input is `id target`, e.g. `7 /v1/styles`, answered on its output by
   `id status body`; the body of a tile or
-  picture is base64. It exits when its input closes. Run without it, it serves the same over HTTP.
+  picture is base64. `cancel id` gives up on a request, which then gets no answer. It exits when its input closes. Run without it, it serves the same over HTTP.
 - Requests are unauthenticated `GET`s. Responses are UTF-8 JSON; gzip them.
 - Coordinates in query strings are `latitude,longitude`. Coordinates in route geometry are
   `[longitude, latitude]`, as in GeoJSON.

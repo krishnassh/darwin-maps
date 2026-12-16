@@ -2,7 +2,9 @@ package com.darwinmaps.app
 
 import java.io.IOException
 import java.util.Base64
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,7 +34,19 @@ private class PipeInterceptor(private val send: suspend (String) -> Answer) : In
 
         val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
         // This is one of MapLibre's network threads, which may block.
-        val answer = runBlocking { send(target) }
+        val answer = runBlocking {
+            val reply = async { send(target) }
+            // MapLibre cancels tiles that have gone off the screen; they must not keep
+            // those still on it waiting.
+            while (!reply.isCompleted) {
+                if (chain.call().isCanceled()) {
+                    reply.cancel()
+                    throw IOException("The map no longer wants this")
+                }
+                withTimeoutOrNull(50) { reply.join() }
+            }
+            reply.await()
+        }
         // Tiles are binary, so they come through the pipe as base64.
         val path = url.encodedPath
         val binary = when {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -13,9 +14,9 @@ import (
 
 // basemap gets the vector tiles the map is drawn from. *maps.Maps is the real one.
 type basemap interface {
-	Tile(tint, kind string, z, x, y int) ([]byte, error)
-	Image(tint, name string) ([]byte, error)
-	Raster(kind string, z, x, y int) ([]byte, error)
+	Tile(ctx context.Context, tint, kind string, z, x, y int) ([]byte, error)
+	Image(ctx context.Context, tint, name string) ([]byte, error)
+	Raster(ctx context.Context, kind string, z, x, y int) ([]byte, error)
 }
 
 // revision is part of tiles' addresses. Changing it with what they hold stops the map
@@ -71,7 +72,7 @@ func addBasemap(mux *http.ServeMux, source basemap) {
 		var data []byte
 		err := maps.ErrAddress
 		if errZ == nil && errX == nil && errY == nil {
-			data, err = source.Raster(r.PathValue("kind"), z, x, y)
+			data, err = source.Raster(r.Context(), r.PathValue("kind"), z, x, y)
 		}
 		switch {
 		case errors.Is(err, maps.ErrAddress):
@@ -88,7 +89,7 @@ func addBasemap(mux *http.ServeMux, source basemap) {
 	})
 
 	mux.HandleFunc("GET /v1/images/{tint}/{name...}", func(w http.ResponseWriter, r *http.Request) {
-		data, err := source.Image(r.PathValue("tint"), r.PathValue("name"))
+		data, err := source.Image(r.Context(), r.PathValue("tint"), r.PathValue("name"))
 		switch {
 		case errors.Is(err, maps.ErrAddress):
 			fail(w, r, http.StatusBadRequest, "There is no such picture.")
@@ -110,7 +111,7 @@ func addBasemap(mux *http.ServeMux, source basemap) {
 		var data []byte
 		err := maps.ErrAddress
 		if errZ == nil && errX == nil && errY == nil {
-			data, err = source.Tile(r.PathValue("tint"), r.PathValue("kind"), z, x, y)
+			data, err = source.Tile(r.Context(), r.PathValue("tint"), r.PathValue("kind"), z, x, y)
 		}
 		switch {
 		case errors.Is(err, maps.ErrAddress):

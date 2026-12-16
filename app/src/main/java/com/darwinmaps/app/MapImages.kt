@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.DisplayMetrics
 import android.util.Log
+import java.io.File
+import java.security.MessageDigest
 import java.util.Base64
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -60,14 +62,31 @@ class MapImages(private val context: Context) {
     }
 
     private suspend fun fetch(tint: String, name: String): Bitmap? = withContext(Dispatchers.IO) {
-        val path = name.split('/').joinToString("/") { Uri.encode(it, ":,-") }
-        val answer = EmbeddedServer.connect(context).get("/v1/images/$tint/$path")
-        if (answer.status == 404) return@withContext null
-        check(answer.status == 200) { "status ${answer.status}" }
-        val png = Base64.getDecoder().decode(answer.body)
+        // Kept on the phone, so that they are there at once the next time.
+        val kept = File(context.cacheDir, "map-images/" + digest("$tint/$name"))
+        val png = if (kept.isFile) kept.readBytes() else {
+            val path = name.split('/').joinToString("/") { Uri.encode(it, ":,-") }
+            val answer = EmbeddedServer.connect(context).get("/v1/images/$tint/$path")
+            if (answer.status == 404) return@withContext null
+            check(answer.status == 200) { "status ${answer.status}" }
+            Base64.getDecoder().decode(answer.body).also { keep(kept, it) }
+        }
         // The pictures are drawn at twice their size.
         BitmapFactory.decodeByteArray(png, 0, png.size)
             ?.apply { density = 2 * DisplayMetrics.DENSITY_DEFAULT }
+    }
+
+    private fun digest(text: String) = MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** Writes the file whole or not at all. Losing it only means fetching it again. */
+    private fun keep(file: File, data: ByteArray) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val part = File(file.path + ".part")
+            part.writeBytes(data)
+            part.renameTo(file)
+        }
     }
 
     /**

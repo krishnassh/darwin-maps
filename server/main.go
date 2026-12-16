@@ -135,9 +135,16 @@ func main() {
 		}
 		styles = data
 	}
-	h := handler(apple{"https://maps.apple.com", http.DefaultClient}, maps.New(), styles)
+	source := maps.New()
+	h := handler(apple{"https://maps.apple.com", http.DefaultClient}, source, styles)
 	// The Android app runs this as a child process and talks to it over its input and output.
 	if os.Getenv("EMBEDDED") != "" {
+		// So that the first tile does not wait for Apple's key. If this fails, the tile tries.
+		go func() {
+			if err := source.Warm(); err != nil {
+				log.Printf("getting a map key: %v", err)
+			}
+		}()
 		servePipe(h, os.Stdin, os.Stdout)
 		return
 	}

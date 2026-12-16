@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"strings"
@@ -10,16 +11,16 @@ import (
 
 type tiles struct{}
 
-func (tiles) Tile(_, _ string, z, _, _ int) ([]byte, error) {
+func (tiles) Tile(_ context.Context, _, _ string, z, _, _ int) ([]byte, error) {
 	if z == 0 {
 		return nil, errors.New("down")
 	}
 	return []byte("tile\n\x00"), nil
 }
 
-func (tiles) Image(_, name string) ([]byte, error) { return []byte(name), nil }
+func (tiles) Image(_ context.Context, _, name string) ([]byte, error) { return []byte(name), nil }
 
-func (tiles) Raster(kind string, _, _, _ int) ([]byte, error) {
+func (tiles) Raster(_ context.Context, kind string, _, _, _ int) ([]byte, error) {
 	return []byte("\xff\xd8\xff" + kind), nil
 }
 
@@ -45,5 +46,23 @@ func TestBasemapOverPipe(t *testing.T) {
 		if !strings.Contains(answers, want) {
 			t.Errorf("missing %q in %q", want, answers)
 		}
+	}
+}
+
+// cancellable is a tile source that does not answer until the request is cancelled.
+type cancellable struct{ tiles }
+
+func (cancellable) Tile(ctx context.Context, _, _ string, _, _, _ int) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestPipeCancel(t *testing.T) {
+	var out bytes.Buffer
+	h := handler(apple{}, cancellable{}, nil)
+	// It would never return if the cancel were lost.
+	servePipe(h, strings.NewReader("1 /v1/tiles/2/dark/road/3/1/2.pbf\ncancel 1\n"), &out)
+	if out.Len() != 0 {
+		t.Errorf("a cancelled request was answered: %q", out.String())
 	}
 }

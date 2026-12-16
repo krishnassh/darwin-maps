@@ -49,6 +49,13 @@ class ServerPipe(input: InputStream, private val output: OutputStream) {
             throw IOException("The maps server did not answer")
         } finally {
             waiting.remove(id)
+            // Given up on, so the server can stop fetching it.
+            if (!answer.isCompleted) runCatching {
+                synchronized(this) {
+                    output.write("cancel $id\n".toByteArray())
+                    output.flush()
+                }
+            }
         }
     }
 

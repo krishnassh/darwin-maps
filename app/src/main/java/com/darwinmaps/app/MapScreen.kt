@@ -406,10 +406,10 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(
-                    painterResource(R.drawable.apple_logo),
-                    contentDescription = "Apple",
-                    modifier = Modifier.padding(end = 2.dp, bottom = 2.dp).size(15.dp),
-                    colorFilter = ColorFilter.tint(ink()),
+                    painterResource(R.drawable.carrot),
+                    contentDescription = "Darwin",
+                    modifier = Modifier.padding(end = 3.dp, bottom = 2.dp).size(11.dp, 19.dp),
+                    colorFilter = ColorFilter.tint(Color.White),
                 )
                 Text("Maps", size = 16.sp, weight = FontWeight.Bold)
             }

@@ -3,3 +3,5 @@
 ### darwin maps
 
 apple maps for android
+
+[Releases](https://github.com/krishnassh/darwin-maps/releases) · [License](LICENSE)
