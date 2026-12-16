@@ -109,7 +109,13 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             if (model.destination == null) model.places.getOrNull(index)?.let(model::select)
         }
         map.onRouteTap = { index -> if (!model.navigating) model.selectedRoute = index }
-        map.onGesture = { if (model.navigating) model.following = false }
+        map.onGesture = {
+            if (model.navigating) {
+                model.following = false
+                // At once, so that the next frame does not pull the map out of the fingers.
+                map.following = false
+            }
+        }
         map.onTracking = { tracking = it }
         map.onHold = { at ->
             if (!model.navigating && model.destination == null) {
@@ -198,31 +204,23 @@ fun MapScreen(model: MapViewModel = viewModel()) {
         onDispose { activity.window.clearFlags(flag) }
     }
 
-    val zoom = if (model.mode == "driving") 16.5 else 17.5
     // Held outside Compose's state: nothing on screen is drawn from these.
     val last = remember { LastFix() }
-    // Whether the map turns with the phone during navigation. On foot it starts that way; in a
-    // vehicle it starts by following the road, since the phone may be mounted at any angle.
-    var headingUp by remember(navigating, model.mode) { mutableStateOf(model.mode == "walking") }
-    DisposableEffect(navigating, model.mode, headingUp) {
+    // Whether the map turns with the phone during navigation. It starts by following the road:
+    // a compass swings the map about, and the phone may be mounted at any angle.
+    var headingUp by remember(navigating, model.mode) { mutableStateOf(false) }
+    DisposableEffect(navigating, headingUp) {
         val listener = object : CompassListener {
             override fun onCompassChanged(userHeading: Float) {
-                val fix = last.fix ?: return
-                if (model.following) {
-                    map.follow(fix.copy(bearing = userHeading.toDouble()), zoom, 0)
-                }
+                map.facing = userHeading.toDouble()
             }
 
             override fun onCompassAccuracyChange(compassStatus: Int) {}
         }
         if (navigating && headingUp) map.compass.addCompassListener(listener)
-        onDispose { map.compass.removeCompassListener(listener) }
-    }
-    fun follow(fix: Guidance) {
-        if (headingUp) {
-            map.follow(fix.copy(bearing = map.compass.getLastHeading().toDouble()), zoom, 0)
-        } else {
-            map.follow(fix, zoom)
+        onDispose {
+            map.compass.removeCompassListener(listener)
+            map.facing = null
         }
     }
     // The arrow button, and the arrow on the map: into turning with the phone, and out again.
@@ -233,7 +231,9 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     }
     SideEffect { map.onPuckTap = { if (model.navigating) toggleHeading() } }
     LaunchedEffect(headingUp, model.following) {
-        if (navigating && model.following) last.fix?.let(::follow)
+        if (!navigating) return@LaunchedEffect
+        map.following = model.following
+        if (model.following) map.recentre()
     }
     // Also covers navigation ending through the back gesture.
     LaunchedEffect(navigating) {
@@ -311,7 +311,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 spoken = library.spoken,
                 onFix = { fix ->
                     last.fix = fix
-                    if (model.following) follow(fix) else map.movePuck(fix)
+                    map.navigate(fix, route, navigationZoom(model.mode, fix.speed))
                     val now = SystemClock.elapsedRealtime()
                     if (fix.offRoute && !model.rerouting && now - last.reroutedAt > 15_000) {
                         last.reroutedAt = now
@@ -320,10 +320,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                         }
                     }
                 },
-                onRecenter = {
-                    model.following = true
-                    last.fix?.let(::follow)
-                },
+                onRecenter = { model.following = true },
                 onEnd = model::endNavigation,
             )
             return@Box
