@@ -25,9 +25,27 @@ func vectorStyle(tiles, tint string) ([]byte, error) {
 	if err := json.Unmarshal(data, &style); err != nil {
 		return nil, err
 	}
+	// Apple has places up to this zoom, many more of them than at 15, where maps.Style stops.
+	if places, ok := style.Sources["poi"]; ok {
+		places["maxzoom"] = placeZoom
+	}
 	keepLand(tiles, style.Sources, &style.Layers)
+	namesOfRoadsFirst(&style.Layers)
 	addBuildings(tiles, tint, style.Sources, &style.Layers)
 	return json.Marshal(style)
+}
+
+// The closest zoom Apple has places for.
+const placeZoom = 17
+
+// namesOfRoadsFirst moves the road tiles' names to the top, where they are placed before
+// all others, so that the many places do not crowd them out.
+func namesOfRoadsFirst(layers *[]object) {
+	at := slices.IndexFunc(*layers, func(l object) bool { return l["id"] == "road-roadnames" })
+	if at >= 0 {
+		names := (*layers)[at]
+		*layers = append(slices.Delete(*layers, at, at+1), names)
+	}
 }
 
 // Apple also has a base tile at this zoom, with finer parks and squares.
@@ -81,7 +99,7 @@ func addBuildings(tiles, tint string, sources map[string]object, layers *[]objec
 	}
 	fill, edge := "#e8dfc9", "#cfc3a6"
 	if tint == "dark" {
-		fill, edge = "#41706c", "#5a8984"
+		fill, edge = "#37655f", "#487770"
 	}
 	at := slices.IndexFunc(*layers, func(l object) bool { return l["type"] == "line" })
 	*layers = slices.Insert(*layers, max(at, 0), object{

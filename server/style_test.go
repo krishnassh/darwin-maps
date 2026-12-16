@@ -14,10 +14,14 @@ func TestStyle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var style struct {
-		Layers []object `json:"layers"`
+		Sources map[string]object `json:"sources"`
+		Layers  []object          `json:"layers"`
 	}
 	if err := json.Unmarshal(data, &style); err != nil {
 		t.Fatal(err)
+	}
+	if got := style.Sources["poi"]["maxzoom"]; got != float64(placeZoom) {
+		t.Errorf("places stop at zoom %v", got)
 	}
 	var ids []string
 	for _, l := range style.Layers {
