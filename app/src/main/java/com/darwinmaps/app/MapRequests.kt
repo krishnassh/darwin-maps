@@ -69,8 +69,8 @@ private class PipeInterceptor(private val send: suspend (String) -> Answer) : In
             .protocol(Protocol.HTTP_1_1)
             .code(answer.status)
             .message("From the maps server")
-            // Lets MapLibre keep tiles instead of asking Apple for them again.
-            .header("Cache-Control", if (tile) "max-age=604800" else "no-cache")
+            // MapLibre keeps tiles on the phone for 30 days, so places seen before show at once.
+            .header("Cache-Control", if (tile) "max-age=2592000" else "no-cache")
             .body(body.toResponseBody(type.toMediaType()))
             .build()
     }
