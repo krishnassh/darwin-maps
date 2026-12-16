@@ -1,0 +1,5 @@
+Darwin Maps is an unofficial client of Apple Maps for Android.
+
+It is not affiliated with, endorsed by or sponsored by Apple in any way. Apple and Apple Maps are trademarks of Apple Inc.
+
+Maps, satellite imagery, search and routes come from Apple's servers, so it needs an internet connection and may stop working if Apple changes them.

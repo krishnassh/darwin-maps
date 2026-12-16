@@ -23,8 +23,9 @@ android {
         applicationId = "com.darwinmaps.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 1
-        versionName = System.getenv("VERSION_NAME") ?: "dev"
+        // Written out, so that F-Droid can read them. Raise both before tagging a release.
+        versionCode = 3
+        versionName = "0.0.3"
     }
 
     signingConfigs {
