@@ -2,16 +2,17 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 
-	"github.com/krishnassh/darwin-maps-server/maps"
+	darwin "github.com/krishnassh/darwin-maps-server/maps"
 )
 
 type object = map[string]any
 
-// vectorStyle is maps.Style with the buildings added. tiles is where tiles are asked for.
+// vectorStyle is maps.Style with buildings, and land that stays while zooming. tiles is where tiles are asked for.
 func vectorStyle(tiles, tint string) ([]byte, error) {
-	data, err := maps.Style(tiles, tint)
+	data, err := darwin.Style(tiles, tint)
 	if err != nil {
 		return nil, err
 	}
@@ -24,8 +25,52 @@ func vectorStyle(tiles, tint string) ([]byte, error) {
 	if err := json.Unmarshal(data, &style); err != nil {
 		return nil, err
 	}
+	keepLand(tiles, style.Sources, &style.Layers)
 	addBuildings(tiles, tint, style.Sources, &style.Layers)
 	return json.Marshal(style)
+}
+
+// Apple also has a base tile at this zoom, with finer parks and squares.
+const closeZoom = 14
+
+// keepLand stops the map going blank while zooming. maps.Style hides each band of zooms
+// where the next begins, before the next one's tiles have arrived, leaving only the
+// background. Here each band's areas stay, under the closer one, whose tiles each cover
+// them with land of their own (see addLand).
+func keepLand(tiles string, sources map[string]object, layers *[]object) {
+	sources["close"] = object{
+		"type": "vector", "tiles": []string{tiles + "/standard/{z}/{x}/{y}.pbf"},
+		"minzoom": closeZoom, "maxzoom": closeZoom, "attribution": "Map data © Apple",
+	}
+	var background any
+	var out []object
+	land := func(id string, from any) object {
+		return object{
+			"id": id + "-land", "type": "fill", "source": id, "source-layer": "land", "minzoom": from,
+			"paint": object{"fill-color": background, "fill-antialias": false},
+		}
+	}
+	for _, layer := range *layers {
+		switch layer["id"] {
+		case "background":
+			background = layer["paint"].(map[string]any)["background-color"]
+			out = append(out, layer)
+		case "far-areas":
+			delete(layer, "maxzoom")
+			out = append(out, layer)
+		case "mid-areas":
+			delete(layer, "maxzoom")
+			out = append(out, land("mid", layer["minzoom"]), layer)
+		case "near-areas":
+			delete(layer, "maxzoom")
+			closer := maps.Clone(layer)
+			closer["id"], closer["source"], closer["minzoom"] = "close-areas", "close", closeZoom
+			out = append(out, land("near", layer["minzoom"]), layer, land("close", closeZoom), closer)
+		default:
+			out = append(out, layer)
+		}
+	}
+	*layers = out
 }
 
 // addBuildings draws footprints over the land and under the roads and names.
