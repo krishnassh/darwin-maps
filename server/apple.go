@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+const userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+	"Chrome/140.0.0.0 Safari/537.36"
+
 // apple calls the endpoints that the maps.apple.com web page uses. They are private to Apple,
 // and the request bodies here are cut down from what the page sends.
 type apple struct {
@@ -29,7 +32,7 @@ func (a apple) post(ctx context.Context, path, lang string, body, into any) erro
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept-Language", lang)
 	// The endpoints expect to be called by the web page, so send what a browser on it would.
-	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Origin", "https://maps.apple.com")
 	req.Header.Set("Referer", "https://maps.apple.com/")
 	res, err := a.client.Do(req)

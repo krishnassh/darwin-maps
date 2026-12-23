@@ -71,6 +71,32 @@ Order the results best first: when the user types a start or destination for dir
 the app takes the first one. `name`, `lat` and `lon` are required. `address` is one display
 line. No results is `{"places": []}` with status 200.
 
+## `GET /v1/place`
+
+What the card about one place shows, read from Apple's public page for it. `id` is a place's
+`id` from a search; only numeric ones have a page. `lang` is as for search.
+
+```
+GET /v1/place?id=11185518534925965097
+```
+
+```json
+{
+  "name": "Tampa",
+  "category": "City · Florida, US",
+  "location": ["Hillsborough County", "Florida", "United States"],
+  "lat": 27.9479, "lon": -82.4573,
+  "facts": [{"title": "Population", "value": 399700, "unit": "count"}],
+  "about": {"text": "Tampa is a city…", "url": "https://en.wikipedia.org/wiki/Tampa,_Florida"},
+  "photos": [{"title": "Sights", "url": "https://…", "credit": "Getty Images"}],
+  "guides": [{"title": "Tampa Essentials", "publisher": "Local Lists", "image": "https://…", "url": "https://…"}]
+}
+```
+
+`unit` is `count`, `meters` or `square_kilometers`. A business may also have `phone`,
+`website` and `rating` (`percent` and `count`). `about`, `rating` and the rest are left out
+when Apple has nothing; `404` means it has no page at all.
+
 ## `GET /v1/route`
 
 | Parameter | Meaning |

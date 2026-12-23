@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"net/http"
@@ -95,6 +96,26 @@ func handler(a apple, source basemap, styles json.RawMessage) http.Handler {
 			return
 		}
 		reply(w, r, http.StatusOK, map[string]any{"places": found})
+	})
+
+	mux.HandleFunc("GET /v1/place", func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if !placeID.MatchString(id) {
+			fail(w, r, http.StatusBadRequest, "That is not a place.")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		found, err := a.placeCard(ctx, id, lang(r))
+		if errors.Is(err, errNoPlace) {
+			fail(w, r, http.StatusNotFound, "There is nothing more about this place.")
+			return
+		}
+		if err != nil {
+			unavailable(w, r, err)
+			return
+		}
+		reply(w, r, http.StatusOK, found)
 	})
 
 	mux.HandleFunc("GET /v1/route", func(w http.ResponseWriter, r *http.Request) {
