@@ -79,7 +79,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         typing = viewModelScope.launch {
-            delay(300)
+            delay(120)
             attempt { suggestions = api.search(text, near, 12) }
         }
     }

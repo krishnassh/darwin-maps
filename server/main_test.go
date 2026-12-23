@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -28,7 +29,7 @@ func TestServer(t *testing.T) {
 		switch {
 		case strings.Contains(string(body), "broken"):
 			http.Error(w, "nope", http.StatusInternalServerError)
-		case r.URL.Path == "/data/search":
+		case r.URL.Path == "/data/search-autocomplete":
 			io.WriteString(w, searchJSON)
 		default:
 			io.WriteString(w, directionJSON)
@@ -95,14 +96,17 @@ func TestRequestsToApple(t *testing.T) {
 	}
 
 	get("/v1/search?category=gas&near=1,2&lang=fr-FR")
-	if path != "/data/search" || language != "fr-FR" || !strings.HasPrefix(agent, "Mozilla/5.0") {
+	if path != "/data/search-autocomplete" || language != "fr-FR" || !strings.HasPrefix(agent, "Mozilla/5.0") {
 		t.Errorf("sent %s, %s, %s", path, language, agent)
 	}
-	if want := `{"dcc":"US","q":"gas stations","sll":{"lat":1,"lng":2},"span":{"latitudeDelta":0.05,"longitudeDelta":0.05}}`; body != want {
+	// Each request has an ID of its own.
+	tag := regexp.MustCompile(`"tag":"[A-Z2-7]{26}"`)
+	if want := `{"analyticMetadata":{"serviceTag":{ID}},"dcc":"US","latlong":{"lat":1,"lng":2},"q":"gas stations","span":{"latitudeDelta":0.05,"longitudeDelta":0.05}}`; tag.ReplaceAllString(body, "ID") != want {
 		t.Errorf("sent %s, want %s", body, want)
 	}
 	get("/v1/search?q=ferry&lang=%0Abad")
-	if language != "en-US" || body != `{"dcc":"US","q":"ferry"}` {
+	world := `{"analyticMetadata":{"serviceTag":{ID}},"dcc":"US","latlong":{"lat":0,"lng":0},"q":"ferry","span":{"latitudeDelta":180,"longitudeDelta":360}}`
+	if language != "en-US" || tag.ReplaceAllString(body, "ID") != world {
 		t.Errorf("sent %s %s", language, body)
 	}
 }
@@ -113,7 +117,7 @@ func TestAppleFailures(t *testing.T) {
 		body   string
 		want   string
 	}{
-		"refusal":        {403, "go away", "/data/search answered 403 Forbidden: go away"},
+		"refusal":        {403, "go away", "/data/search-autocomplete answered 403 Forbidden: go away"},
 		"a page instead": {200, "<!doctype html>\n<title>Maps</title>", "sent text/html; charset=utf-8 instead of data"},
 	} {
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

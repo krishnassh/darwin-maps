@@ -143,6 +143,12 @@ func main() {
 				log.Printf("getting a map key: %v", err)
 			}
 		}()
+		// Buildings have a key of their own, which the first of them would otherwise wait for.
+		go func() {
+			if _, err := source.accessKey(); err != nil {
+				log.Printf("getting a key for buildings: %v", err)
+			}
+		}()
 		servePipe(h, os.Stdin, os.Stdout)
 		return
 	}

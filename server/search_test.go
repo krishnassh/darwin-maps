@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestPlaces(t *testing.T) {
 	response := decode[searchResponse](t, `{"mapsResult":[
@@ -25,5 +28,28 @@ func TestPlaces(t *testing.T) {
 	}
 	if empty := places(searchResponse{}, 5); empty == nil || len(empty) != 0 {
 		t.Errorf("no results should be [], got %#v", empty)
+	}
+}
+
+func TestPlacesListsSuggestionsFirst(t *testing.T) {
+	response := decode[searchResponse](t, `{
+	 "globalResult":{"autocompleteResult":{"sections":[{},{"entries":[
+	   {"highlightMain":{"line":"Palaces"},"query":{}},
+	   {"highlightMain":{"line":"Rajwada Palace"},"business":{"muid":"2","center":{"lat":3,"lng":4}}},
+	   {"highlightMain":{"line":"Rajwada Chowk"},"highlightExtra":{"line":"Indore"},"address":{"opaqueGeoId":"3","center":{"lat":5,"lng":6}}}]}]}},
+	 "mapsResult":[
+	  {"place":{"muid":"1","component":[{"type":"COMPONENT_TYPE_ADDRESS_OBJECT","value":[{"addressObject":{"shortAddress":"Barwani","formattedAddressLines":["Rajwada","Barwani"]}}]},
+	    {"type":"COMPONENT_TYPE_PLACE_INFO","value":[{"placeInfo":{"center":{"lat":1,"lng":2}}}]}]}},
+	  {"place":{"muid":"2","component":[{"type":"COMPONENT_TYPE_ADDRESS_OBJECT","value":[{"addressObject":{"shortAddress":"Sarafa Street"}}]},
+	    {"type":"COMPONENT_TYPE_PLACE_INFO","value":[{"placeInfo":{"center":{"lat":3,"lng":4}}}]}]}}]}`)
+
+	got := places(response, 10)
+	want := []place{
+		{ID: "2", Name: "Rajwada Palace", Address: "Sarafa Street", Lat: 3, Lon: 4},
+		{ID: "3", Name: "Rajwada Chowk", Address: "Indore", Lat: 5, Lon: 6},
+		{ID: "1", Name: "Rajwada", Address: "Barwani", Lat: 1, Lon: 2},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

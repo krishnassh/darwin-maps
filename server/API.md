@@ -48,7 +48,7 @@ map type button.
 
 | Parameter  | Meaning |
 |------------|---------|
-| `q`        | Free text. Sent for typed searches. |
+| `q`        | Free text. Sent for typed searches, and for suggestions while the text is typed, so answer part of a word too. |
 | `category` | Sent instead of `q` by the category buttons: `restaurants`, `coffee`, `gas`, `hotels`, `groceries` or `parking`. |
 | `near`     | `lat,lon` of the middle of the screen. Rank nearby results higher. Always sent with `category`; may be absent with `q`. |
 | `limit`    | Most results to return. |
