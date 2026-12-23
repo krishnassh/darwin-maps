@@ -28,8 +28,8 @@ func TestBasemapOverPipe(t *testing.T) {
 	var out bytes.Buffer
 	h := handler(apple{}, tiles{}, nil)
 	servePipe(h, strings.NewReader("1 /v1/styles\n2 /v1/style/dark.json\n"+
-		"3 /v1/tiles/3/dark/road/3/1/2.pbf\n4 /v1/tiles/3/dark/road/0/0/0.pbf\n"+
-		"5 /v1/images/dark/shield/1/3/4/N-5\n6 /v1/raster/3/imagery/3/1/2\n"), &out)
+		"3 /v1/tiles/4/dark/road/3/1/2.pbf\n4 /v1/tiles/4/dark/road/0/0/0.pbf\n"+
+		"5 /v1/images/dark/shield/1/3/4/N-5\n6 /v1/raster/4/imagery/3/1/2\n"), &out)
 
 	answers := out.String()
 	if strings.Count(answers, "\n") != 6 {
@@ -37,7 +37,7 @@ func TestBasemapOverPipe(t *testing.T) {
 	}
 	for _, want := range []string{
 		`"dark":"https://darwin.internal/v1/style/dark.json"`,
-		`https://darwin.internal/v1/tiles/3/dark/road/{z}/{x}/{y}.pbf`,
+		`https://darwin.internal/v1/tiles/4/dark/road/{z}/{x}/{y}.pbf`,
 		"3 200 " + base64.StdEncoding.EncodeToString([]byte("tile\n\x00")) + "\n",
 		`4 502 {"error":`,
 		"6 200 " + base64.StdEncoding.EncodeToString([]byte("\xff\xd8\xffimagery")) + "\n",
@@ -61,7 +61,7 @@ func TestPipeCancel(t *testing.T) {
 	var out bytes.Buffer
 	h := handler(apple{}, cancellable{}, nil)
 	// It would never return if the cancel were lost.
-	servePipe(h, strings.NewReader("1 /v1/tiles/3/dark/road/3/1/2.pbf\ncancel 1\n"), &out)
+	servePipe(h, strings.NewReader("1 /v1/tiles/4/dark/road/3/1/2.pbf\ncancel 1\n"), &out)
 	if out.Len() != 0 {
 		t.Errorf("a cancelled request was answered: %q", out.String())
 	}

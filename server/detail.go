@@ -34,6 +34,9 @@ func newDetail() *detail {
 }
 
 func (d *detail) Tile(ctx context.Context, tint, kind string, z, x, y int) ([]byte, error) {
+	if kind == "poi" && z >= aheadFrom && z <= aheadTo {
+		return d.aheadPlaces(ctx, tint, z, x, y)
+	}
 	if kind != "building" {
 		data, err := d.Maps.Tile(ctx, tint, kind, z, x, y)
 		if err == nil && kind == "standard" {
