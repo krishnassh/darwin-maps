@@ -4,13 +4,15 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
 	darwin "github.com/krishnassh/darwin-maps-server/maps"
 )
 
 type object = map[string]any
 
-// vectorStyle is maps.Style with buildings, and land that stays while zooming. tiles is where tiles are asked for.
+// vectorStyle is maps.Style brought closer to how Apple draws its map, with buildings, and
+// land that stays while zooming. tiles is where tiles are asked for.
 func vectorStyle(tiles, tint string) ([]byte, error) {
 	data, err := darwin.Style(tiles, tint)
 	if err != nil {
@@ -25,26 +27,81 @@ func vectorStyle(tiles, tint string) ([]byte, error) {
 	if err := json.Unmarshal(data, &style); err != nil {
 		return nil, err
 	}
-	// Apple has places up to this zoom, many more of them than at 15, where maps.Style stops.
+	// Many more places than at 15, where maps.Style stops.
 	if places, ok := style.Sources["poi"]; ok {
 		places["maxzoom"] = placeZoom
 	}
+	if tint == "light" {
+		paintBackground(style.Layers, lightLand)
+	}
 	keepLand(tiles, style.Sources, &style.Layers)
-	namesOfRoadsFirst(&style.Layers)
+	widenRoads(style.Layers)
+	spacePlaces(style.Layers)
+	namesFirst(&style.Layers)
 	addBuildings(tiles, tint, style.Sources, &style.Layers)
 	return json.Marshal(style)
 }
 
-// The closest zoom Apple has places for.
-const placeZoom = 17
+// Apple has places up to zoom 17, but a screenful of those is several more megabytes.
+const placeZoom = 16
 
-// namesOfRoadsFirst moves the road tiles' names to the top, where they are placed before
-// all others, so that the many places do not crowd them out.
-func namesOfRoadsFirst(layers *[]object) {
-	at := slices.IndexFunc(*layers, func(l object) bool { return l["id"] == "road-roadnames" })
-	if at >= 0 {
-		names := (*layers)[at]
-		*layers = append(slices.Delete(*layers, at, at+1), names)
+// The colour of Apple's own light map where there is nothing but land.
+const lightLand = "#f6f4eb"
+
+func paintBackground(layers []object, colour string) {
+	for _, l := range layers {
+		if l["id"] == "background" {
+			l["paint"] = object{"background-color": colour}
+		}
+	}
+}
+
+// widenRoads makes streets grow as the map comes closer, as Apple's do, where maps.Style
+// keeps them one width past zoom 11. The edge of a road stays as thin as it was.
+func widenRoads(layers []object) {
+	fill := []any{"get", "fillWidth"}
+	edge := []any{"max", 0, []any{"-", []any{"get", "casingWidth"}, fill}}
+	for _, l := range layers {
+		part := ""
+		switch l["id"] {
+		case "road-fill":
+			part = "fill"
+		case "road-casing":
+			part = "casing"
+		default:
+			continue
+		}
+		width := func(times float64) any {
+			scaled := []any{"*", times, []any{"get", part + "Width"}}
+			if part == "casing" && times > 1 {
+				scaled = []any{"+", []any{"*", times, fill}, edge}
+			}
+			return scaled
+		}
+		l["paint"].(map[string]any)["line-width"] = []any{"interpolate", []any{"linear"}, []any{"zoom"},
+			4, width(0.5), 11, width(1), 14, width(1), 16, width(2), 18, width(4.5)}
+	}
+}
+
+// spacePlaces leaves room around the names of places of interest, so that close up they
+// do not fill the screen. A place whose name does not fit keeps its icon.
+func spacePlaces(layers []object) {
+	for _, l := range layers {
+		if id, _ := l["id"].(string); strings.HasPrefix(id, "poi") && strings.HasSuffix(id, "-places") {
+			l["layout"].(map[string]any)["text-padding"] = []any{"step", []any{"zoom"}, 3, 16, 10}
+		}
+	}
+}
+
+// namesFirst moves the names of roads, and then above them of districts, to the top, where they are
+// placed before all others, so that the many places do not crowd them out.
+func namesFirst(layers *[]object) {
+	for _, id := range []string{"road-roadnames", "near-places"} {
+		at := slices.IndexFunc(*layers, func(l object) bool { return l["id"] == id })
+		if at >= 0 {
+			names := (*layers)[at]
+			*layers = append(slices.Delete(*layers, at, at+1), names)
+		}
 	}
 }
 
@@ -97,7 +154,8 @@ func addBuildings(tiles, tint string, sources map[string]object, layers *[]objec
 		"type": "vector", "tiles": []string{tiles + "/building/{z}/{x}/{y}.pbf"},
 		"minzoom": buildingZoom, "maxzoom": buildingZoom, "attribution": "Map data © Apple",
 	}
-	fill, edge := "#e8dfc9", "#cfc3a6"
+	// A light shade over whatever is under it: grey on plain land, sand on shopping streets.
+	fill, edge := "rgba(110, 95, 50, 0.08)", "rgba(110, 95, 50, 0.14)"
 	if tint == "dark" {
 		fill, edge = "#37655f", "#487770"
 	}
