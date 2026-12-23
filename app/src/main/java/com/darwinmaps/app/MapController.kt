@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.animation.LinearInterpolator
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 import org.maplibre.android.MapLibre
@@ -61,22 +62,32 @@ class MapController(private val context: Context) {
     private var places: List<Place> = emptyList()
     private var routes: List<Route> = emptyList()
     private var selectedRoute = 0
-    private var puck: Guidance? = null
-    /** The glide of the arrow, and the camera with it, from one fix to the next. */
+    private var puck: ArrowPose? = null
+    /** The arrow's move, and the camera's with it, to the newest position. */
     private var glide: ValueAnimator? = null
-    private var guided: Route? = null
-    private var fixedAt = 0L
-    private var guidedZoom = 0.0
     private var shownZoom = 0.0
+    private var zoomFrom = 0.0
+    private var zoomTo = 0.0
+    private var zoomStart = 0L
+    private var zoomMillis = 1.0
+    private var autoZoomBlockedUntil = 0L
+    private var steeredAt = 0L
     private var easingUntil = 0L
+    private var dragged = false
     /** Whether the camera stays with the arrow during navigation. */
     var following = true
-    /** The way the phone faces, while the map turns with it; null to turn with the road. */
+        set(value) {
+            field = value
+            if (!value) dragged = true
+        }
+    /** The compass reading, while something listens to it during navigation. */
     var facing: Double? = null
         set(value) {
             field = value
             if (puck != null) render()
         }
+    /** Whether the map turns with the phone even while the position has a direction. */
+    var headingUp = false
     private var showUser = false
 
     var onPlaceTap: (Int) -> Unit = {}
@@ -265,7 +276,7 @@ class MapController(private val context: Context) {
     }
 
     private fun drawPuck() = set(PUCK, listOfNotNull(puck?.let {
-        feature(point(it.lat, it.lng), "bearing" to (facing?.takeIf { following } ?: it.bearing))
+        feature(point(it.lat, it.lng), "bearing" to if (following) heading(it) else it.bearing)
     }))
 
     private fun point(lat: Double, lng: Double) =
@@ -360,30 +371,53 @@ class MapController(private val context: Context) {
     }
 
     /**
-     * Shows a new fix on [route]. The arrow and the camera glide to it together, over about
-     * as long as fixes are apart, so that the map moves without stopping or jumping.
+     * Shows a new position. The arrow and the camera move to it together, and when driving
+     * or cycling the zoom follows the speed.
      */
-    fun navigate(fix: Guidance, route: Route, zoom: Double) {
-        val from = puck
+    fun navigate(fix: Guidance, mode: String) {
+        val target = ArrowPose(fix.lat, fix.lng, fix.bearing)
         val now = SystemClock.elapsedRealtime()
-        val millis = (now - fixedAt).coerceIn(300, 1500)
-        val along = route.takeIf { it === guided }
-        fixedAt = now
-        guided = route
-        guidedZoom = zoom
-        glide?.cancel()
+        if (fix.steering) steeredAt = now
+        val walking = mode == "walking"
+        val from = puck
         if (from == null) {
-            puck = fix
-            shownZoom = zoom
+            puck = target
+            shownZoom = if (walking) PositionController.WALKING_ZOOM
+            else PositionController.DRIVING_ZOOM
+            zoomTo = shownZoom
+            zoomStart = 0
+            autoZoomBlockedUntil = now + PositionController.BLOCK_AUTO_ZOOM_MS
+            dragged = false
             drawPuck()
             if (following) recentre()
             return
         }
+        if (!walking && following && fix.speed > 0 && now >= autoZoomBlockedUntil) {
+            val zoom = PositionController.autoZoom(fix.speed, fix.lat)
+            if (abs(zoom - zoomTo) > 0.01) {
+                zoomFrom = shownZoom
+                zoomTo = zoom
+                zoomStart = now
+                zoomMillis = PositionController.zoomSeconds(shownZoom, zoom) * 1000
+            }
+        }
+        val density = context.resources.displayMetrics.density
+        val pixels = distanceOnEarth(from.lat, from.lng, target.lat, target.lng) /
+            PositionController.metersPerDp(shownZoom, target.lat) * density
+        val seconds = PositionController.arrowSeconds(
+            pixels, minOf(view.width, view.height).coerceAtLeast(1).toDouble(),
+            target.bearing - from.bearing)
+        glide?.cancel()
+        if (seconds == 0.0) {
+            puck = target
+            render()
+            return
+        }
         glide = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = millis
+            duration = (seconds * 1000).toLong()
             interpolator = LinearInterpolator()
             addUpdateListener {
-                puck = between(from, fix, along, it.animatedFraction.toDouble())
+                puck = PositionController.between(from, target, it.animatedFraction.toDouble())
                 render()
             }
             start()
@@ -394,27 +428,48 @@ class MapController(private val context: Context) {
     private fun render() {
         drawPuck()
         if (!following || SystemClock.elapsedRealtime() < easingUntil) return
-        shownZoom += (guidedZoom - shownZoom) * 0.05
+        if (zoomStart > 0) {
+            val done = ((SystemClock.elapsedRealtime() - zoomStart) / zoomMillis).coerceIn(0.0, 1.0)
+            shownZoom = zoomFrom + (zoomTo - zoomFrom) * done
+            if (done == 1.0) zoomStart = 0
+        }
         val camera = navigationCamera() ?: return
         map?.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
     }
 
     /** Takes the camera smoothly back to the arrow. */
     fun recentre() {
+        // Coming back after the map was moved keeps the zoom that was chosen, for a while.
+        if (dragged && puck != null) {
+            map?.let { shownZoom = it.cameraPosition.zoom }
+            zoomTo = shownZoom
+            zoomStart = 0
+            autoZoomBlockedUntil =
+                SystemClock.elapsedRealtime() + PositionController.BLOCK_AUTO_ZOOM_MS
+            dragged = false
+        }
         val camera = navigationCamera() ?: return
         stopTracking()
         easingUntil = SystemClock.elapsedRealtime() + 600
         map?.easeCamera(CameraUpdateFactory.newCameraPosition(camera), 600)
     }
 
+    /**
+     * The way of travel. The compass takes over when asked to, or when the position has had
+     * no direction for three seconds, as when standing on foot.
+     */
+    private fun heading(at: ArrowPose): Double = facing?.takeIf {
+        headingUp || SystemClock.elapsedRealtime() - steeredAt > 3000
+    } ?: at.bearing
+
     /** Keeps the position low on screen, facing the direction of travel. */
     private fun navigationCamera(): CameraPosition? {
         val at = puck ?: return null
         return CameraPosition.Builder()
             .target(LatLng(at.lat, at.lng))
-            .bearing(facing ?: at.bearing)
+            .bearing(heading(at))
             .zoom(shownZoom)
-            .tilt(45.0)
+            .tilt(PositionController.tilt(shownZoom, context.resources.displayMetrics.density))
             .padding(0.0, view.height * 0.4, 0.0, 0.0)
             .build()
     }
@@ -423,8 +478,8 @@ class MapController(private val context: Context) {
         glide?.cancel()
         glide = null
         puck = null
-        guided = null
         following = true
+        dragged = false
         drawPuck()
         val map = map ?: return
         val flat = CameraPosition.Builder(map.cameraPosition)

@@ -53,6 +53,15 @@ data class Route(
 fun metres(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Pair<Double, Double> =
     (lng2 - lng1) * 111_320 * cos(Math.toRadians(lat1)) to (lat2 - lat1) * 110_540
 
+/** Great-circle distance in metres. */
+fun distanceOnEarth(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLng = Math.toRadians(lng2 - lng1)
+    val h = sin(dLat / 2) * sin(dLat / 2) +
+        cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
+    return 2 * 6_371_000 * asin(sqrt(h))
+}
+
 /** Reads the answer to /v1/route, described in server/API.md. */
 object RouteParser {
     /** Throws if this isn't a route answer at all. Routes too short to follow are dropped. */
@@ -67,7 +76,7 @@ object RouteParser {
             val pair = geometry.getJSONArray(i)
             val lng = pair.getDouble(0)
             val lat = pair.getDouble(1)
-            points.lastOrNull()?.let { offset += distance(it.lat, it.lng, lat, lng) }
+            points.lastOrNull()?.let { offset += distanceOnEarth(it.lat, it.lng, lat, lng) }
             points += RoutePoint(lat, lng, offset)
         }
         if (points.size < 2) return null
@@ -86,14 +95,5 @@ object RouteParser {
             points = points,
             steps = steps.sortedBy { it.offset },
         )
-    }
-
-    /** Great-circle distance in metres. */
-    private fun distance(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLng = Math.toRadians(lng2 - lng1)
-        val h = sin(dLat / 2) * sin(dLat / 2) +
-            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
-        return 2 * 6_371_000 * asin(sqrt(h))
     }
 }

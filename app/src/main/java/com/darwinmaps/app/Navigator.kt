@@ -1,7 +1,13 @@
+// Ported from Organic Maps (https://github.com/organicmaps/organicmaps), commit 563d104:
+// libs/routing/routing_session.cpp, route.cpp and routing_settings.cpp
+// Copyright 2020 My.com B.V. (Mail.Ru Group), 2020-2026 Organic Maps Contributors.
+// Licensed under the Apache License 2.0, see licenses/organic-maps-LICENSE.txt.
+// Changed here: translated from C++ and Java to Kotlin and cut to what this app uses.
+
 package com.darwinmaps.app
 
 import kotlin.math.abs
-import kotlin.math.hypot
+import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 /** Where the traveller is on the route. */
@@ -18,158 +24,118 @@ data class Guidance(
     val arrived: Boolean,
     /** Text to speak now, if a new prompt is due. */
     val speak: String?,
-    /** How far along the route the arrow is, or null when it is shown off the route. */
+    /** How far along the route the traveller is, or null when shown off the route. */
     val along: Double? = null,
     /** Metres a second. */
     val speed: Double = 0.0,
+    /** Whether [bearing] is from this reading, so that the compass should not replace it. */
+    val steering: Boolean = false,
 )
 
-/**
- * Matches GPS fixes to a route and decides what to announce. The matching follows Organic
- * Maps: it only looks forwards from where the traveller last was, holds the arrow on the
- * line through stray readings, and calls it off the route only after several that move.
- */
-class Navigator(private val route: Route, mode: String, private val imperial: Boolean = false) {
-    private val promptDistances = when (mode) {
-        "walking" -> listOf(60.0, 15.0)
-        "cycling" -> listOf(150.0, 35.0)
-        else -> listOf(500.0, 150.0, 40.0)
-    }
-    /** How far from the line a reading may be and still belong to it. */
-    private val reach = when (mode) {
-        "walking" -> 20.0
-        "cycling" -> 30.0
-        else -> 50.0
-    }
-    private val spoken = HashMap<Step, Double>()
-    private var segment = 0
-    private var along = 0.0
-    private var matched = false
-    /** How much the readings off the route count against being on it. */
-    private var strays = 0
-    private var strayDistance = 0.0
-    private var course = route.bearingAt(0.0)
+/** How closely each way of travelling is held to the route. */
+private class Settings(
+    /** Half the width of the passage around the route. */
+    val matchingThreshold: Double,
+    /** Whether the arrow turns the way the road goes. */
+    val matchRoute: Boolean,
+    val minSpeedForRebuild: Double,
+    val finishTolerance: Double,
+)
 
-    private data class Match(val segment: Int, val t: Double, val distance: Double)
-
-    /** [speed] is in metres a second, and [heading] the way of travel, where the phone knows. */
-    fun update(
-        lat: Double,
-        lng: Double,
-        accuracy: Double = 0.0,
-        speed: Double? = null,
-        heading: Double? = null,
-    ): Guidance {
-        val radius = maxOf(reach, accuracy.coerceAtMost(60.0))
-        // Near ahead first, so a route that comes back past here doesn't make us jump.
-        var match = closest(lat, lng, along + LOOK_AHEAD_METERS)
-        if (match.distance > radius) match = closest(lat, lng, Double.MAX_VALUE)
-        val onRoute = match.distance <= radius
-
-        if (onRoute) {
-            val a = route.points[match.segment]
-            val b = route.points[match.segment + 1]
-            val found = a.offset + (b.offset - a.offset) * match.t
-            // Standing still, readings wander; a little way back is that too.
-            val still = speed != null && speed < STILL_METERS_PER_SECOND &&
-                abs(found - along) < maxOf(8.0, accuracy)
-            val wobble = found < along && along - found < 30
-            if (!matched || !(still || wobble)) {
-                segment = match.segment
-                along = found
-            }
-            matched = true
-            strays = 0
-            strayDistance = 0.0
-        } else {
-            val here = route.pointAt(along)
-            val (dx, dy) = metres(here.lat, here.lon, lat, lng)
-            val distance = hypot(dx, dy)
-            // The same reading again says nothing new.
-            if (abs(distance - strayDistance) > 0.5) {
-                strays += if (speed != null && speed >= 1.0) 2 else 1
-                strayDistance = distance
-            }
-        }
-        val offRoute = strays > STRAY_LIMIT
-
-        // The arrow leaves the line only once it is clear that the traveller has.
-        val shown = if (offRoute || !matched) null else along
-        val point = shown?.let(route::pointAt) ?: LatLon(lat, lng)
-        course = shown?.let(route::bearingAt) ?: heading ?: course
-
-        val end = route.points.last().offset
-        val upcoming = route.steps.filter { it.offset > along + 5 }
-        val next = upcoming.firstOrNull()
-        val toNext = (next?.offset ?: end) - along
-        val remaining = (end - along).coerceAtLeast(0.0)
-
-        return Guidance(
-            lat = point.lat,
-            lng = point.lon,
-            bearing = course,
-            next = next,
-            then = upcoming.getOrNull(1),
-            toNext = toNext,
-            remainingMeters = remaining,
-            remainingSeconds = if (end > 0) (route.seconds * remaining / end).roundToInt() else 0,
-            offRoute = offRoute,
-            arrived = onRoute && remaining < 25,
-            speak = if (onRoute) prompt(next, toNext) else null,
-            along = shown,
-            speed = speed ?: 0.0,
-        )
-    }
-
-    private fun prompt(step: Step?, distance: Double): String? {
-        if (step == null) return null
-        val due = promptDistances.lastOrNull { distance <= it } ?: return null
-        if ((spoken[step] ?: Double.MAX_VALUE) <= due) return null
-        spoken[step] = due
-        return if (due == promptDistances.last()) step.instruction
-        else "In ${spokenDistance(distance, imperial)}, ${step.instruction}"
-    }
-
-    /** The nearest point of the route from the current segment up to [until] metres along. */
-    private fun closest(lat: Double, lng: Double, until: Double): Match {
-        var best = Match(segment, 0.0, Double.MAX_VALUE)
-        for (i in segment until route.points.size - 1) {
-            val a = route.points[i]
-            if (a.offset > until) break
-            val b = route.points[i + 1]
-            val (bx, by) = metres(a.lat, a.lng, b.lat, b.lng)
-            val (px, py) = metres(a.lat, a.lng, lat, lng)
-            val length = bx * bx + by * by
-            val t = if (length == 0.0) 0.0 else ((px * bx + py * by) / length).coerceIn(0.0, 1.0)
-            val distance = hypot(px - bx * t, py - by * t)
-            if (distance < best.distance) best = Match(i, t, distance)
-        }
-        return best
-    }
-
-    private companion object {
-        const val LOOK_AHEAD_METERS = 200.0
-        const val STILL_METERS_PER_SECOND = 0.7
-        const val STRAY_LIMIT = 10
-    }
+private fun settings(mode: String) = when (mode) {
+    "walking" -> Settings(20.0, false, -1.0, 15.0)
+    "cycling" -> Settings(30.0, true, -1.0, 15.0)
+    else -> Settings(50.0, true, 3.0 / 3.6, 20.0)
 }
 
 /**
- * Whether a position reading is worth more than the last one used, as Organic Maps decides
- * it: the last one grows less certain the longer ago it was taken and the faster we go.
+ * Follows a route from position readings. A reading within the threshold moves the arrow along
+ * the line and is drawn on it; others count against the route until it has to be found again.
  */
-fun betterFix(
-    accuracy: Float,
-    nanos: Long,
-    speed: Float,
-    lastAccuracy: Float,
-    lastNanos: Long,
-    lastSpeed: Float,
-): Boolean {
-    if (nanos < lastNanos) return false
-    if (lastAccuracy == 0f) return true
-    val drift = maxOf(5.0, (speed + lastSpeed) / 2.0) * (nanos - lastNanos) / 1e9
-    return accuracy < lastAccuracy + drift
+class Navigator(private val route: Route, mode: String, imperial: Boolean = false) {
+    private val settings = settings(mode)
+    private val walking = mode == "walking"
+    private val driving = mode != "walking" && mode != "cycling"
+    private val line = FollowedPolyline(route.points)
+    private val notifications = TurnNotifications(walking, imperial)
+
+    private var moveAway = 0
+    private var lastDistance = 0.0
+    private var offRoute = false
+    private var finished = false
+    private var course = route.bearingAt(0.0)
+
+    fun update(fix: Fix): Guidance {
+        if (!finished) follow(fix)
+
+        // The arrow is put on the road only while the reading is close enough to it.
+        val at = line.current
+        val matched = distanceOnEarth(at.lat, at.lng, fix.lat, fix.lng) < settings.matchingThreshold
+        val bearing = if (matched && settings.matchRoute) segmentBearing(at.index) else fix.bearing
+        // A car's arrow goes by the road; on foot GPS only knows the way once moving.
+        val steering = bearing != null && (!walking || (fix.speed ?: 0.0) > MIN_BEARING_SPEED)
+        if (bearing != null) course = bearing
+
+        val along = line.distanceFromStartMeters()
+        val passed = route.points[at.index].offset
+        val ahead = route.steps.filter { it.offset > passed + 0.001 }
+        val turns = ahead.take(2).map {
+            TurnAhead(route.steps.indexOf(it) + 1, (it.offset - along).coerceAtLeast(0.0), it.instruction)
+        }
+        val speed = fix.speed ?: 0.0
+        val showThen = notifications.showSecondTurn(turns, speed)
+        val remaining = (line.totalMeters - along).coerceAtLeast(0.0)
+
+        return Guidance(
+            lat = if (matched) at.lat else fix.lat,
+            lng = if (matched) at.lng else fix.lng,
+            bearing = course,
+            next = ahead.firstOrNull(),
+            then = ahead.getOrNull(1).takeIf { showThen && driving },
+            toNext = turns.firstOrNull()?.meters ?: remaining,
+            remainingMeters = remaining,
+            remainingSeconds = if (line.totalMeters > 0)
+                (route.seconds * remaining / line.totalMeters).roundToInt() else 0,
+            offRoute = offRoute,
+            arrived = finished,
+            speak = if (offRoute || finished) null else notifications.generate(turns, speed),
+            along = along.takeIf { matched },
+            speed = speed,
+            steering = steering,
+        )
+    }
+
+    private fun follow(fix: Fix) {
+        val rect = PositionRect(fix.lat, fix.lng, maxOf(settings.matchingThreshold, fix.accuracy))
+        if (line.updateMatchingProjection(rect)) {
+            moveAway = 0
+            lastDistance = 0.0
+            offRoute = false
+            finished = line.totalMeters - line.distanceFromStartMeters() < settings.finishTolerance
+            return
+        }
+        if (offRoute) return
+        // How far from the last place on the route; the same again says nothing new.
+        val distance = distanceOnEarth(line.current.lat, line.current.lng, fix.lat, fix.lng)
+        if (abs(distance - lastDistance) < 0.01) return
+        moveAway += if (fix.speed == null || fix.speed < settings.minSpeedForRebuild) 1 else 2
+        lastDistance = distance
+        offRoute = moveAway > MISSED_COUNT
+    }
+
+    /** The way segment [index] goes, past any repeated points. */
+    private fun segmentBearing(index: Int): Double {
+        val a = route.points[index]
+        val b = route.points.drop(index + 1).firstOrNull { it.lat != a.lat || it.lng != a.lng }
+            ?: return course
+        val (east, north) = metres(a.lat, a.lng, b.lat, b.lng)
+        return (Math.toDegrees(atan2(east, north)) + 360) % 360
+    }
+
+    private companion object {
+        const val MISSED_COUNT = 10
+        const val MIN_BEARING_SPEED = 0.7
+    }
 }
 
 fun formatDistance(meters: Double, imperial: Boolean): String = when {
@@ -178,10 +144,6 @@ fun formatDistance(meters: Double, imperial: Boolean): String = when {
     meters < 1000 -> "${roundTo(meters, 10)} m"
     else -> "%.1f km".format(meters / 1000)
 }
-
-private fun spokenDistance(meters: Double, imperial: Boolean) = formatDistance(meters, imperial)
-    .replace(" ft", " feet").replace(" mi", " miles")
-    .replace(" km", " kilometres").replace(" m", " metres")
 
 private fun roundTo(value: Double, step: Int) = (value / step).roundToInt() * step
 

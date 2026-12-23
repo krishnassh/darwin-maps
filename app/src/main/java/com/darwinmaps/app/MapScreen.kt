@@ -42,6 +42,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import org.maplibre.android.location.CompassListener
 
 private const val MAP_FAILED = "Can't load the map"
@@ -104,6 +105,8 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     var tracking by remember { mutableStateOf(Tracking.Off) }
     val library = model.library
 
+    // Counts touches on the map during navigation.
+    var gestures by remember { mutableIntStateOf(0) }
     SideEffect {
         map.onPlaceTap = { index ->
             if (model.destination == null) model.places.getOrNull(index)?.let(model::select)
@@ -111,6 +114,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
         map.onRouteTap = { index -> if (!model.navigating) model.selectedRoute = index }
         map.onGesture = {
             if (model.navigating) {
+                gestures++
                 model.following = false
                 // At once, so that the next frame does not pull the map out of the fingers.
                 map.following = false
@@ -209,7 +213,10 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     // Whether the map turns with the phone during navigation. It starts by following the road:
     // a compass swings the map about, and the phone may be mounted at any angle.
     var headingUp by remember(navigating, model.mode) { mutableStateOf(false) }
-    DisposableEffect(navigating, headingUp) {
+    // On foot the compass is also listened to, for the direction while standing.
+    val compassWanted = navigating && (headingUp || model.mode == "walking")
+    DisposableEffect(compassWanted, headingUp) {
+        map.headingUp = headingUp
         val listener = object : CompassListener {
             override fun onCompassChanged(userHeading: Float) {
                 map.facing = userHeading.toDouble()
@@ -217,7 +224,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
 
             override fun onCompassAccuracyChange(compassStatus: Int) {}
         }
-        if (navigating && headingUp) map.compass.addCompassListener(listener)
+        if (compassWanted) map.compass.addCompassListener(listener)
         onDispose {
             map.compass.removeCompassListener(listener)
             map.facing = null
@@ -234,6 +241,13 @@ fun MapScreen(model: MapViewModel = viewModel()) {
         if (!navigating) return@LaunchedEffect
         map.following = model.following
         if (model.following) map.recentre()
+    }
+    // A map that was dragged away comes back by itself, counting from the last touch.
+    LaunchedEffect(navigating, model.following, gestures) {
+        if (navigating && !model.following) {
+            delay(PositionController.NOT_FOLLOW_MS)
+            model.following = true
+        }
     }
     // Also covers navigation ending through the back gesture.
     LaunchedEffect(navigating) {
@@ -311,9 +325,9 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 spoken = library.spoken,
                 onFix = { fix ->
                     last.fix = fix
-                    map.navigate(fix, route, navigationZoom(model.mode, fix.speed))
+                    map.navigate(fix, model.mode)
                     val now = SystemClock.elapsedRealtime()
-                    if (fix.offRoute && !model.rerouting && now - last.reroutedAt > 15_000) {
+                    if (fix.offRoute && !model.rerouting && now - last.reroutedAt > 5_000) {
                         last.reroutedAt = now
                         currentLocation(context) { here ->
                             if (here != null && model.navigating) model.reroute(here)

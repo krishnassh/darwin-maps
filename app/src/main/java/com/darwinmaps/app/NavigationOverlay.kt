@@ -5,6 +5,8 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.text.format.DateFormat
@@ -19,6 +21,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Date
+
+private fun Location.toFix() = Fix(
+    latitude,
+    longitude,
+    accuracy.toDouble(),
+    speed.toDouble().takeIf { hasSpeed() },
+    bearing.toDouble().takeIf { hasBearing() },
+    elapsedRealtimeNanos / 1_000_000,
+)
 
 /** Turn-by-turn guidance over the map. Runs only while the app is on screen. */
 @SuppressLint("MissingPermission")
@@ -65,22 +76,38 @@ fun NavigationOverlay(
             }
             latestOnFix(update)
         }
+        // On wheels, the position between readings is guessed.
+        val handler = Handler(Looper.getMainLooper())
+        var before: Fix? = null
+        var latest: Fix? = null
+        var guesses = 0
+        val guess = object : Runnable {
+            override fun run() {
+                val from = before ?: return
+                val to = latest ?: return
+                val after = ++guesses * Extrapolator.PERIOD_MS
+                if (after >= Extrapolator.MAX_MS || !Extrapolator.good(from, to)) return
+                show(navigator.update(Extrapolator.extrapolate(from, to, after)))
+                handler.postDelayed(this, Extrapolator.PERIOD_MS)
+            }
+        }
+
         // Don't wait for a new fix: start from where the phone last was, if that was just now,
         // and otherwise from the start of the route, which was asked for from here.
         val known = manager.getProviders(true)
             .mapNotNull { manager.getLastKnownLocation(it) }
             .filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 120e9 }
             .minByOrNull { it.accuracy }
-        show(
-            if (known != null) {
-                navigator.update(known.latitude, known.longitude, known.accuracy.toDouble())
-            } else {
-                navigator.update(route.points.first().lat, route.points.first().lng)
-            })
+        show(navigator.update(
+            known?.toFix() ?: Fix(route.points.first().lat, route.points.first().lng)))
 
         var last = known
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
+                // GPS is taken at its word; the others must say how accurate they are.
+                if (location.provider != LocationManager.GPS_PROVIDER && location.accuracy <= 0f) {
+                    return
+                }
                 // Rough network positions only count while GPS has nothing better.
                 val previous = last
                 if (previous != null && !betterFix(
@@ -90,14 +117,13 @@ fun NavigationOverlay(
                 ) return
                 last = location
                 speed = location.speed
-                show(navigator.update(
-                    location.latitude,
-                    location.longitude,
-                    location.accuracy.toDouble(),
-                    location.speed.toDouble().takeIf { location.hasSpeed() },
-                    location.bearing.toDouble()
-                        .takeIf { location.hasBearing() && location.speed >= 0.7f },
-                ))
+                val fix = location.toFix()
+                handler.removeCallbacks(guess)
+                before = latest
+                latest = fix
+                guesses = 0
+                show(navigator.update(fix))
+                if (mode != "walking") handler.postDelayed(guess, Extrapolator.PERIOD_MS)
             }
 
             // Needed on Android 10 and older, where these have no default.
@@ -106,11 +132,14 @@ fun NavigationOverlay(
             @Deprecated("Unused")
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
         }
-        manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener)
-        if (LocationManager.NETWORK_PROVIDER in manager.allProviders) {
-            manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 0f, listener)
+        // "fused" is there from Android 12.
+        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, "fused")
+            .filter { it in manager.allProviders }
+            .forEach { manager.requestLocationUpdates(it, 100L, 0f, listener) }
+        onDispose {
+            handler.removeCallbacks(guess)
+            manager.removeUpdates(listener)
         }
-        onDispose { manager.removeUpdates(listener) }
     }
 
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
