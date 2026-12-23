@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
-	"strings"
 
 	darwin "github.com/krishnassh/darwin-maps-server/maps"
 )
@@ -40,9 +39,9 @@ func vectorStyle(tiles, tint string) ([]byte, error) {
 	}
 	keepLand(tiles, style.Sources, &style.Layers)
 	widenRoads(style.Layers)
-	spacePlaces(style.Layers)
 	namesFirst(&style.Layers)
 	addBuildings(tiles, tint, style.Sources, &style.Layers)
+	addDots(&style.Layers)
 	return json.Marshal(style)
 }
 
@@ -118,16 +117,6 @@ func widenRoads(layers []object) {
 	}
 }
 
-// spacePlaces leaves room around the names of places of interest, so that close up they
-// do not fill the screen. A place whose name does not fit keeps its icon.
-func spacePlaces(layers []object) {
-	for _, l := range layers {
-		if id, _ := l["id"].(string); strings.HasPrefix(id, "poi") && strings.HasSuffix(id, "-places") {
-			l["layout"].(map[string]any)["text-padding"] = []any{"step", []any{"zoom"}, 3, 16, 10}
-		}
-	}
-}
-
 // namesFirst moves the names of roads, and then above them of districts, to the top, where they are
 // placed before all others, so that the many places do not crowd them out.
 func namesFirst(layers *[]object) {
@@ -145,7 +134,7 @@ const closeZoom = 14
 
 // keepLand stops the map going blank while zooming. maps.Style hides each band of zooms
 // where the next begins, before the next one's tiles have arrived, leaving only the
-// background. Here each band's areas stay, under the closer one, whose tiles each cover
+// background. Here each band's areas stay, under the next one, whose tiles each cover
 // them with land of their own (see addLand).
 func keepLand(tiles string, sources map[string]object, layers *[]object) {
 	sources["close"] = object{
@@ -165,12 +154,16 @@ func keepLand(tiles string, sources map[string]object, layers *[]object) {
 		case "background":
 			background = layer["paint"].(map[string]any)["background-color"]
 			out = append(out, layer)
+		// Each band stays only while the next one could still be arriving, so that the
+		// map does not go on downloading tiles hidden under closer ones.
 		case "far-areas":
-			delete(layer, "maxzoom")
+			layer["maxzoom"] = 12
 			out = append(out, layer)
 		case "mid-areas":
-			delete(layer, "maxzoom")
-			out = append(out, land("mid", layer["minzoom"]), layer)
+			layer["maxzoom"] = closeZoom
+			under := land("mid", layer["minzoom"])
+			under["maxzoom"] = closeZoom
+			out = append(out, under, layer)
 		case "near-areas":
 			delete(layer, "maxzoom")
 			closer := maps.Clone(layer)
@@ -199,5 +192,23 @@ func addBuildings(tiles, tint string, sources map[string]object, layers *[]objec
 		"id": "buildings", "type": "fill", "source": "building", "source-layer": "buildings",
 		"minzoom": buildingZoom,
 		"paint":   object{"fill-color": fill, "fill-outline-color": edge},
+	})
+}
+
+// From this zoom a place with no room for its icon or name still shows as a dot.
+const dotsFrom = 14
+
+// addDots marks every place of interest, under all the names, as Apple's map does. It
+// takes no more downloads: the places are already in the tiles.
+func addDots(layers *[]object) {
+	at := slices.IndexFunc(*layers, func(l object) bool { return l["type"] == "symbol" })
+	*layers = slices.Insert(*layers, max(at, 0), object{
+		"id": "poi-dots", "type": "circle", "source": "poi", "source-layer": "places",
+		"minzoom": dotsFrom,
+		"filter":  []any{"has", "icon"},
+		"paint": object{
+			"circle-color":  []any{"get", "color"},
+			"circle-radius": []any{"interpolate", []any{"linear"}, []any{"zoom"}, dotsFrom, 1.5, 17, 3},
+		},
 	})
 }

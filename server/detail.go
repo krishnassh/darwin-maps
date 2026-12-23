@@ -21,6 +21,8 @@ const buildingZoom = 15
 type detail struct {
 	*maps.Maps
 	client *mapkit.Client
+	// Holds a value for each building tile being fetched.
+	fetching chan struct{}
 
 	mu      sync.Mutex
 	key     string
@@ -28,7 +30,7 @@ type detail struct {
 }
 
 func newDetail() *detail {
-	return &detail{Maps: maps.New(), client: mapkit.NewClient()}
+	return &detail{Maps: maps.New(), client: mapkit.NewClient(), fetching: make(chan struct{}, 2)}
 }
 
 func (d *detail) Tile(ctx context.Context, tint, kind string, z, x, y int) ([]byte, error) {
@@ -41,6 +43,14 @@ func (d *detail) Tile(ctx context.Context, tint, kind string, z, x, y int) ([]by
 	}
 	if z != buildingZoom || x < 0 || y < 0 || x >= 1<<z || y >= 1<<z {
 		return nil, maps.ErrAddress
+	}
+	// Buildings are several times the size of other tiles. Only a few are fetched at once,
+	// so that they do not hold up the land, roads and names.
+	select {
+	case d.fetching <- struct{}{}:
+		defer func() { <-d.fetching }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	key, err := d.accessKey()
 	if err != nil {
