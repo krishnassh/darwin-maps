@@ -46,7 +46,7 @@ func satelliteStyle(raster, tiles string) ([]byte, error) {
 			// Roads are only traced, so that the ground still shows.
 			layer["paint"] = object{"line-color": "#ffffff", "line-opacity": 0.35,
 				"line-width": layer["paint"].(map[string]any)["line-width"]}
-		case layer["type"] != "symbol" && layer["type"] != "circle":
+		case layer["id"] != "borders" && layer["type"] != "symbol" && layer["type"] != "circle":
 			continue
 		}
 		from := layer["source"].(string)

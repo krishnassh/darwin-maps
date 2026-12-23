@@ -42,6 +42,7 @@ func vectorStyle(tiles, tint string) ([]byte, error) {
 	namesFirst(&style.Layers)
 	addBuildings(tiles, tint, style.Sources, &style.Layers)
 	addDots(&style.Layers)
+	addBorders(tint, &style.Layers)
 	return json.Marshal(style)
 }
 
@@ -209,6 +210,32 @@ func addDots(layers *[]object) {
 		"paint": object{
 			"circle-color":  []any{"get", "color"},
 			"circle-radius": []any{"interpolate", []any{"linear"}, []any{"zoom"}, dotsFrom, 1.5, 17, 3},
+		},
+	})
+}
+
+// addBorders draws the lines between countries and states strongly enough to be seen, as
+// Apple does. maps.Style fades them with the roads when zoomed out, and their tiles' colour
+// is already a faint one. They are the only see-through purple lines in the road tiles.
+func addBorders(tint string, layers *[]object) {
+	at := slices.IndexFunc(*layers, func(l object) bool { return l["id"] == "road-fill" })
+	if at < 0 {
+		return
+	}
+	rgba := []any{"to-rgba", []any{"to-color", []any{"get", "fill"}}}
+	channel := func(i int) any { return []any{"at", i, rgba} }
+	more := func(i, than int) any { return []any{">", []any{"-", channel(i), channel(than)}, 30} }
+	opacity := 0.45
+	if tint == "dark" {
+		opacity = 0.8
+	}
+	*layers = slices.Insert(*layers, at+1, object{
+		"id": "borders", "type": "line", "source": "road", "source-layer": "roads",
+		"filter": []any{"all", more(0, 1), more(2, 1), []any{"<", channel(3), 1}},
+		"layout": object{"line-cap": "round", "line-join": "round"},
+		"paint": object{
+			"line-color": []any{"rgba", channel(0), channel(1), channel(2), opacity},
+			"line-width": []any{"max", 1, []any{"get", "fillWidth"}},
 		},
 	})
 }
