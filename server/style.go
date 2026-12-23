@@ -31,7 +31,11 @@ func vectorStyle(tiles, tint string) ([]byte, error) {
 	if places, ok := style.Sources["poi"]; ok {
 		places["maxzoom"] = placeZoom
 	}
-	if tint == "light" {
+	if tint == "dark" {
+		paintBackground(style.Layers, darkLand)
+		lightenShops(style.Layers)
+		darkenStreets(style.Layers)
+	} else {
 		paintBackground(style.Layers, lightLand)
 	}
 	keepLand(tiles, style.Sources, &style.Layers)
@@ -45,8 +49,39 @@ func vectorStyle(tiles, tint string) ([]byte, error) {
 // Apple has places up to zoom 17, but a screenful of those is several more megabytes.
 const placeZoom = 16
 
-// The colour of Apple's own light map where there is nothing but land.
-const lightLand = "#f6f4eb"
+// The colours of Apple's own map where there is nothing but land. maps.Style has a green for
+// the dark one, which shows through the many areas that are only partly opaque.
+const (
+	lightLand = "#f6f4eb"
+	darkLand  = "#374d64"
+)
+
+// darkenStreets draws ordinary streets at night as dark as Apple does, where their tiles
+// give the greys that Apple's own renderer darkens.
+func darkenStreets(layers []object) {
+	for _, l := range layers {
+		if l["id"] == "road-fill" {
+			l["paint"].(map[string]any)["line-color"] = []any{"match", []any{"get", "fill"},
+				[]any{
+					"rgba(61,77,99,1.000)", "rgba(81,91,111,1.000)", "rgba(82,96,116,1.000)",
+					"rgba(88,106,127,1.000)", "rgba(97,111,132,1.000)", "rgba(99,117,141,1.000)",
+				}, "#2e343f",
+				[]any{"get", "fill"}}
+		}
+	}
+}
+
+// lightenShops draws shopping streets at night as light as Apple does, which is lighter
+// than their tiles say. It must come before keepLand, which copies layers.
+func lightenShops(layers []object) {
+	for _, l := range layers {
+		if l["source-layer"] == "areas" {
+			l["paint"].(map[string]any)["fill-color"] = []any{"match", []any{"get", "fill"},
+				[]any{"rgba(70,70,111,1.000)", "rgba(73,73,117,1.000)"}, "#60607d",
+				[]any{"get", "fill"}}
+		}
+	}
+}
 
 func paintBackground(layers []object, colour string) {
 	for _, l := range layers {
@@ -157,7 +192,7 @@ func addBuildings(tiles, tint string, sources map[string]object, layers *[]objec
 	// A light shade over whatever is under it: grey on plain land, sand on shopping streets.
 	fill, edge := "rgba(110, 95, 50, 0.08)", "rgba(110, 95, 50, 0.14)"
 	if tint == "dark" {
-		fill, edge = "#37655f", "#487770"
+		fill, edge = "rgba(150, 180, 220, 0.25)", "rgba(150, 180, 220, 0.3)"
 	}
 	at := slices.IndexFunc(*layers, func(l object) bool { return l["type"] == "line" })
 	*layers = slices.Insert(*layers, max(at, 0), object{
