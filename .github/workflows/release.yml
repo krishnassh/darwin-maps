@@ -34,6 +34,9 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          # The runner can pick its own older Go over the one set up above. This lets it
+          # fetch the version server/go.mod asks for.
+          GOTOOLCHAIN: auto
         run: |
           if ! grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts; then
             echo "::error::$GITHUB_REF_NAME does not match versionName in app/build.gradle.kts"
