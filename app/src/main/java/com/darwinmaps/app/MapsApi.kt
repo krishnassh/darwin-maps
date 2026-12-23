@@ -45,6 +45,9 @@ class MapsApi(private val send: suspend (String) -> Answer) {
     suspend fun category(category: String, near: LatLon, limit: Int = 20): List<Place> =
         parsePlaces(get("search", "category" to category, "near" to near, "limit" to limit))
 
+    suspend fun place(id: String, language: String, imperial: Boolean): PlaceDetails =
+        PlaceDetails.parse(id, get("place", "id" to id, "lang" to language), imperial)
+
     suspend fun routes(
         from: LatLon,
         to: LatLon,

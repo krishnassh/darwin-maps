@@ -28,6 +28,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     var selected by mutableStateOf<Place?>(null)
         private set
 
+    /** More about the chosen place, once it has arrived. */
+    var details by mutableStateOf<PlaceDetails?>(null)
+        private set
+    private var detailing: Job? = null
+
     /** Set while directions are shown. */
     var destination by mutableStateOf<Place?>(null)
         private set
@@ -100,6 +105,23 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         saving = null
         library.visited(place)
         selected = place
+        describe(place)
+    }
+
+    /** Fetches what there is to say about a place. Without it the card shows the basics. */
+    private fun describe(place: Place) {
+        detailing?.cancel()
+        if (details?.id == place.id || !PlaceDetails.hasPage(place.id)) return
+        details = null
+        detailing = viewModelScope.launch {
+            try {
+                details = api.place(place.id, Locale.getDefault().toLanguageTag(), imperial())
+            } catch (e: ServerException) {
+                // Nothing more is known.
+            } catch (e: java.io.IOException) {
+            } catch (e: org.json.JSONException) {
+            }
+        }
     }
 
     fun deselect() {

@@ -367,6 +367,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             )
             selected != null -> PlaceCard(
                 selected,
+                details = model.details?.takeIf { it.id == selected.id },
                 favourite = library.isFavourite(selected),
                 onFavourite = { library.toggleFavourite(selected) },
                 onDirections = { locate { model.directions(selected, it) } },
@@ -612,30 +613,6 @@ private fun ErrorCard(message: String, onRetry: (() -> Unit)?, onDismiss: () -> 
         Text(message, Modifier.weight(1f), size = 15.sp)
         if (onRetry != null) CapsuleButton("Try again", color = AppleBlue, onClick = onRetry)
         CloseButton(onDismiss)
-    }
-}
-
-@Composable
-private fun PlaceCard(
-    place: Place,
-    favourite: Boolean,
-    onFavourite: () -> Unit,
-    onDirections: () -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier.glass(SheetShape).padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(place.name, Modifier.weight(1f), size = 22.sp, weight = FontWeight.Bold)
-            CloseButton(onClose)
-        }
-        if (place.address.isNotBlank()) Text(place.address, size = 15.sp, color = secondaryInk())
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CapsuleButton("Directions", Modifier.weight(1f), AppleBlue, onClick = onDirections)
-            CapsuleButton(
-                if (favourite) "★ Saved" else "☆ Save", Modifier.weight(1f), onClick = onFavourite)
-        }
     }
 }
 

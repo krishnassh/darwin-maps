@@ -234,7 +234,8 @@ fun SettingsPage(
 }
 
 val CREDITS = "Map drawn by MapLibre. Map data and satellite imagery © Apple and its suppliers, " +
-    "with label fonts from OpenFreeMap. Search and routes from Apple Maps. " +
+    "with label fonts from OpenFreeMap. Search, places and routes from Apple Maps, with text " +
+    "from Wikipedia (CC BY-SA). " +
     "Not affiliated with Apple."
 
 @Composable
