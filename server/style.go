@@ -225,9 +225,9 @@ func addBorders(tint string, layers *[]object) {
 	rgba := []any{"to-rgba", []any{"to-color", []any{"get", "fill"}}}
 	channel := func(i int) any { return []any{"at", i, rgba} }
 	more := func(i, than int) any { return []any{">", []any{"-", channel(i), channel(than)}, 30} }
-	opacity := 0.45
+	opacity := 0.65
 	if tint == "dark" {
-		opacity = 0.8
+		opacity = 0.9
 	}
 	*layers = slices.Insert(*layers, at+1, object{
 		"id": "borders", "type": "line", "source": "road", "source-layer": "roads",
@@ -235,7 +235,9 @@ func addBorders(tint string, layers *[]object) {
 		"layout": object{"line-cap": "round", "line-join": "round"},
 		"paint": object{
 			"line-color": []any{"rgba", channel(0), channel(1), channel(2), opacity},
-			"line-width": []any{"max", 1, []any{"get", "fillWidth"}},
+			// Their tiles' width is about a pixel, which all but vanishes on a phone.
+			"line-width": []any{"interpolate", []any{"linear"}, []any{"zoom"},
+				3, 1.2, 6, 2, 12, 3},
 		},
 	})
 }
