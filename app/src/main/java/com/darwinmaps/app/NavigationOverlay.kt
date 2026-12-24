@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.text.format.DateFormat
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,6 +46,9 @@ fun NavigationOverlay(
     spoken: Boolean,
     onFix: (Guidance) -> Unit,
     onRecenter: () -> Unit,
+    /** Shows what is left of the route, from so many metres along it. */
+    onOverview: (Double) -> Unit,
+    onSteps: () -> Unit,
     onEnd: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -142,105 +146,107 @@ fun NavigationOverlay(
         }
     }
 
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
-        val now = guidance
-        // The turn card is dark in both themes, as in Apple Maps.
-        Column(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                .glass(SheetShape, Color(0xFF1C1C1E).copy(alpha = 0.92f)).padding(20.dp),
-        ) {
-            val white = Color.White
-            if (now == null) {
-                Text("Waiting for GPS…", color = white, size = 20.sp)
-            } else if (rerouting) {
-                Text("Finding a new route…", color = white, size = 20.sp)
-            } else if (now.arrived) {
-                Text("You have arrived", color = white, size = 28.sp, weight = FontWeight.Bold)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Arrow,
-                        null,
-                        Modifier.size(48.dp).rotate(turnAngle(now.next?.type.orEmpty())),
-                        white,
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Column {
-                        Text(
-                            formatDistance(now.toNext, imperial),
-                            color = white,
-                            size = 34.sp,
-                            weight = FontWeight.Bold,
-                        )
-                        Text(
-                            now.next?.instruction ?: "Continue to destination",
-                            color = white,
-                            size = 20.sp,
-                        )
-                    }
+    val now = guidance
+    val overview = !following
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp)) {
+        // The turn is on dark glass in both themes, as in Apple Maps.
+        CompositionLocalProvider(LocalDark provides true) {
+            Column(
+                Modifier.align(Alignment.TopStart).widthIn(max = 460.dp).fillMaxWidth()
+                    .glass(34.dp, tint = Color(0xFF101114), cover = 0.72f),
+            ) {
+                val message = when {
+                    now == null -> "Waiting for GPS…"
+                    rerouting -> "Rerouting…"
+                    now.arrived -> "Arrived"
+                    else -> null
                 }
-                now.then?.let {
-                    Text(
-                        "Then ${it.instruction}",
-                        Modifier.padding(top = 8.dp),
-                        color = white.copy(alpha = 0.7f),
-                        size = 15.sp,
-                    )
+                if (message != null) {
+                    Text(message, Modifier.padding(24.dp), size = 26.sp, weight = FontWeight.SemiBold)
+                } else if (now != null) {
+                    Row(
+                        Modifier.padding(start = 18.dp, end = 20.dp, top = 16.dp, bottom = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TurnIcon(now.next?.type.orEmpty(), 62)
+                        Column(Modifier.padding(start = 14.dp)) {
+                            Text(formatDistance(now.toNext, imperial), size = 34.sp, weight = FontWeight.Bold)
+                            Text(now.next?.instruction ?: "Continue to destination", size = 20.sp,
+                                weight = FontWeight.Medium, color = secondaryInk().copy(alpha = 0.85f), lines = 3)
+                        }
+                    }
+                    now.then?.let {
+                        Divider(0.dp)
+                        Row(Modifier.padding(horizontal = 24.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Then", size = 17.sp, weight = FontWeight.SemiBold)
+                            Spacer(Modifier.width(10.dp))
+                            TurnIcon(it.type, 24)
+                            Text(it.instruction, Modifier.padding(start = 10.dp), secondaryInk(), 15.sp, lines = 1)
+                        }
+                    }
                 }
             }
         }
 
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            horizontalAlignment = Alignment.End,
+            Modifier.align(Alignment.BottomStart).widthIn(max = 460.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (!following) {
-                Box(Modifier.glass(PillShape)) {
-                    CapsuleButton("Re-centre", onClick = onRecenter)
+            Row(verticalAlignment = Alignment.Bottom) {
+                if (speed > 0.5f) Column(
+                    Modifier.glass(16.dp).size(54.dp, 58.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    val shown = if (imperial) speed * 2.23694f else speed * 3.6f
+                    Text("${shown.toInt()}", size = 22.sp, weight = FontWeight.Bold)
+                    Text(if (imperial) "mph" else "km/h", size = 11.sp, color = secondaryInk())
+                }
+                Spacer(Modifier.weight(1f))
+                Column(Modifier.glass(24.dp)) {
+                    MapButton(if (overview) Icons.Located else Icons.Route,
+                        if (overview) "Return to the turns" else "See the whole route") {
+                        if (overview) onRecenter() else onOverview(now?.along ?: 0.0)
+                    }
+                    MapButton(if (headingUp) Icons.Heading else Icons.Location,
+                        if (headingUp) "Stop turning with the phone" else "Turn with the phone", onHeading)
+                    MapButton(if (muted) Icons.Mute else Icons.Sound, if (muted) "Unmute" else "Mute") {
+                        muted = !muted
+                        if (muted) voice[0]?.stop()
+                    }
                 }
             }
-            GlassButton(
-                when {
-                    !following -> Icons.Track
-                    headingUp -> Icons.Compass
-                    else -> Icons.Tracking
-                },
-                if (headingUp) "Stop turning with the phone" else "Turn with the phone",
-                onClick = onHeading,
-            )
-            GlassButton(
-                if (muted) Icons.Mute else Icons.Sound,
-                if (muted) "Unmute" else "Mute",
-                onClick = {
-                    muted = !muted
-                    if (muted) voice[0]?.stop()
-                },
-            )
-            Row(
-                Modifier.fillMaxWidth().glass(PillShape)
-                    .padding(start = 26.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
+            Column(Modifier.glass(34.dp).fillMaxWidth().padding(horizontal = 14.dp)) {
+                var open by remember { mutableStateOf(false) }
+                Row(Modifier.pressable({ open = !open }).height(82.dp), verticalAlignment = Alignment.CenterVertically) {
                     val seconds = now?.remainingSeconds ?: route.seconds
-                    val arrival = Date(System.currentTimeMillis() + seconds * 1000L)
-                    Text(
-                        DateFormat.getTimeFormat(context).format(arrival) + " arrival",
-                        size = 20.sp,
-                        weight = FontWeight.Bold,
-                    )
-                    val kmh = if (imperial) speed * 2.23694f else speed * 3.6f
-                    Text(
-                        formatDuration(seconds) + " · " +
-                            formatDistance(now?.remainingMeters ?: route.meters, imperial) +
-                            " · ${kmh.toInt()} " + if (imperial) "mph" else "km/h",
-                        color = secondaryInk(),
-                        size = 15.sp,
-                    )
+                    val clock = DateFormat.getTimeFormat(context)
+                        .format(Date(System.currentTimeMillis() + seconds * 1000L))
+                    Number(clock.substringBefore(' '), "arrival")
+                    val minutes = (seconds + 30) / 60
+                    if (minutes < 60) Number("$minutes", "min")
+                    else Number("%d:%02d".format(minutes / 60, minutes % 60), "hrs")
+                    val left = formatDistance(now?.remainingMeters ?: route.meters, imperial)
+                    Number(left.substringBefore(' '), left.substringAfter(' ', ""))
+                    Box(Modifier.size(44.dp).background(fill(), PillShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Up, if (open) "Less" else "More", Modifier.rotate(if (open) 180f else 0f), size = 28.dp)
+                    }
                 }
-                CapsuleButton("End", color = AppleRed, onClick = onEnd)
+                if (open) {
+                    CapsuleButton("Details", Modifier.fillMaxWidth(), onClick = onSteps)
+                    CapsuleButton("End Route", Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp),
+                        AppleRed, onEnd)
+                }
             }
         }
+    }
+}
+
+/** A large figure over what it counts. */
+@Composable
+private fun RowScope.Number(figure: String, unit: String) {
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(figure, size = 26.sp, weight = FontWeight.SemiBold, lines = 1)
+        Text(unit, size = 15.sp, color = secondaryInk(), lines = 1)
     }
 }
