@@ -63,7 +63,7 @@ class Library(context: Context) {
         JSONArray(prefs.getString(key, "[]")).objects().map {
             Place(
                 it.optString("id"), it.getString("name"), it.optString("address"),
-                LatLon(it.getDouble("lat"), it.getDouble("lon")),
+                LatLon(it.getDouble("lat"), it.getDouble("lon")), it.optString("icon"),
             )
         }
     }.getOrDefault(emptyList())
@@ -71,7 +71,7 @@ class Library(context: Context) {
     private fun write(key: String, places: List<Place>) {
         val json = places.map {
             JSONObject().put("id", it.id).put("name", it.name).put("address", it.address)
-                .put("lat", it.location.lat).put("lon", it.location.lon)
+                .put("lat", it.location.lat).put("lon", it.location.lon).put("icon", it.icon)
         }
         prefs.edit().putString(key, JSONArray(json).toString()).apply()
     }
