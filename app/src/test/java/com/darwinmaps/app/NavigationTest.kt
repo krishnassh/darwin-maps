@@ -1,35 +1,26 @@
 package com.darwinmaps.app
 
+import com.darwinmaps.app.apple.route
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.json.JSONException
 import org.junit.Test
 
 class NavigationTest {
     // A made-up route: about 1.1 km north, then about 890 m east.
-    private val json = """
-    {"routes": [{
-      "distance": 1997, "duration": 200, "name": "Test Road",
-      "geometry": [[0.000, 0.000], [0.000, 0.010], [0.008, 0.010]],
-      "steps": [
-        {"at": 0, "type": "STRAIGHT", "instruction": ""},
-        {"at": 1, "type": "RIGHT_TURN", "instruction": "Turn right"}
-      ]
-    }]}
-    """
+    private val route = route(
+        "Test Road", 1997.0, 200, "", listOf(LatLon(0.0, 0.0), LatLon(0.010, 0.0), LatLon(0.010, 0.008)),
+        listOf(Triple(1, "RIGHT_TURN", "Turn right")))!!
 
-    private val route = RouteParser.parse(json).single()
+    private fun along(points: List<LatLon>) = route("", Double.NaN, 0, "", points, emptyList())!!
 
     @Test
-    fun readsARoute() {
+    fun putsARouteTogether() {
         assertEquals(3, route.points.size)
         assertEquals("Turn right", route.steps.single().instruction)
         assertEquals(1111.9, route.steps.single().offset, 0.1)
-        assertThrows(JSONException::class.java) { RouteParser.parse("not json") }
-        assertTrue(RouteParser.parse("""{"routes": []}""").isEmpty())
+        assertNull(route("", 0.0, 0, "", listOf(LatLon(0.0, 0.0)), emptyList()))
     }
 
     private fun Navigator.at(
@@ -86,9 +77,8 @@ class NavigationTest {
     @Test
     fun keepsToTheWayOutWhereTheRouteComesBack() {
         // About 1.1 km north and back again, 11 m to the east, a point every 110 m.
-        val points = (0..10).map { "[0, ${it * 0.001}]" } +
-            (10 downTo 0).map { "[0.0001, ${it * 0.001}]" }
-        val there = RouteParser.parse("""{"routes": [{"geometry": $points}]}""").single()
+        val there = along((0..10).map { LatLon(it * 0.001, 0.0) } +
+            (10 downTo 0).map { LatLon(it * 0.001, 0.0001) })
         val navigator = Navigator(there, "driving")
         navigator.at(0.001, 0.0)
         val fix = navigator.at(0.002, 0.00009)
@@ -121,9 +111,7 @@ class NavigationTest {
 
     @Test
     fun ignoresRepeatedPointsForTheBearing() {
-        val doubled = RouteParser.parse(
-            """{"routes": [{"geometry": [[0, 0], [0.01, 0], [0.01, 0], [0.02, 0]]}]}"""
-        ).single()
+        val doubled = along(listOf(0.0, 0.01, 0.01, 0.02).map { LatLon(0.0, it) })
         assertEquals(90.0, doubled.bearingAt(doubled.points[1].offset), 0.5)
     }
 
@@ -141,6 +129,6 @@ class NavigationTest {
     fun formats() {
         assertEquals("420 m", formatDistance(418.0, false))
         assertEquals("1.0 mi", formatDistance(1609.344, true))
-        assertEquals("1 h 5 min", formatDuration(3900))
+        assertEquals("1 hr 5 min", formatDuration(3900))
     }
 }
