@@ -20,23 +20,14 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # The server inside the app is built from server/.
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: server/go.mod
-
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.9.4"
 
-      # One APK per architecture and a universal one.
       - name: Build APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          # The runner can pick its own older Go over the one set up above. This lets it
-          # fetch the version server/go.mod asks for.
-          GOTOOLCHAIN: auto
         run: |
           if ! grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts; then
             echo "::error::$GITHUB_REF_NAME does not match versionName in app/build.gradle.kts"
@@ -49,10 +40,7 @@ jobs:
             echo "::warning::No KEYSTORE_BASE64 secret; signing with a throwaway key. Updates will not install over this APK."
           fi
           gradle assembleRelease
-          for apk in app/build/outputs/apk/release/app-*-release.apk; do
-            abi="${apk##*/app-}"
-            cp "$apk" "darwin-maps-$GITHUB_REF_NAME-${abi%-release.apk}.apk"
-          done
+          cp app/build/outputs/apk/release/app-release.apk "darwin-maps-$GITHUB_REF_NAME.apk"
 
       - name: Write changelog from commits and merges
         run: |
@@ -66,4 +54,4 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" darwin-maps-"$GITHUB_REF_NAME"-*.apk --title "$GITHUB_REF_NAME" --notes-file changelog.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" "darwin-maps-$GITHUB_REF_NAME.apk" --title "$GITHUB_REF_NAME" --notes-file changelog.md --verify-tag
