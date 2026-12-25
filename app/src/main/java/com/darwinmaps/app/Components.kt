@@ -15,7 +15,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -238,20 +238,32 @@ fun Field(
 ) {
     // The text lives in here, where the keyboard changes it at once. Handing it out and back for
     // every letter would lose some whenever the phone is too busy to keep up.
-    val state = rememberTextFieldState(value)
-    var told by remember { mutableStateOf(value) }
+    // Not rememberTextFieldState: a list that takes the field off and puts it back, as after a choice,
+    // would bring back the old text over a value that has been cleared since.
+    val state = remember { TextFieldState(value) }
+    // What has been handed out and not yet come back, and what was last handed in. The field can be
+    // composed again with the value of a letter ago, which must not take what has been typed since.
+    val echoes = remember { mutableListOf<String>() }
+    val told = remember { arrayOf(value) }
+    val given = remember { arrayOf(value) }
     fun tell(text: String) {
-        if (text == told) return
-        told = text
+        if (text == told[0]) return
+        told[0] = text
+        echoes += text
         onValueChange(text)
     }
     val latest by rememberUpdatedState(::tell)
     LaunchedEffect(state) { snapshotFlow { state.text.toString() }.collect { latest(it) } }
-    // Changed from outside, as when it is cleared.
-    val outside = value != told
     SideEffect {
-        if (outside) {
-            told = value
+        if (value == given[0]) return@SideEffect
+        given[0] = value
+        val echo = echoes.indexOf(value)
+        if (echo >= 0) {
+            echoes.subList(0, echo + 1).clear()
+        } else {
+            // Changed from outside, as when it is cleared.
+            echoes.clear()
+            told[0] = value
             state.setTextAndPlaceCursorAtEnd(value)
         }
     }
