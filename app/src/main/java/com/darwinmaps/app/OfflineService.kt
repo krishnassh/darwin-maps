@@ -75,8 +75,14 @@ class OfflineService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Map downloads", NotificationManager.IMPORTANCE_LOW))
         val first = notice(maps.current)
-        if (Build.VERSION.SDK_INT >= 29) startForeground(ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else startForeground(ID, first)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else startForeground(ID, first)
+        } catch (e: IllegalStateException) {
+            // Android 15 refuses once the day's hours are used up. The download goes on while the app is open.
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!watching) {
             watching = true
             scope.launch {
