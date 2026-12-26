@@ -40,6 +40,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -265,11 +266,14 @@ class MapSurface(
             try {
                 val data = pictureFiles.read(key) ?: offline.picture(name, dark) ?: apple.picture(name, dark).also { pictureFiles.write(key, it) }
                 pictures[key] = decode(data) ?: Picture.NONE
-            } catch (e: StatusException) {
-                pictures[key] = Picture.NONE // Apple has none by that name.
             } catch (e: IOException) {
-                asked.remove(key)
-                return@launch
+                if (e is StatusException && (e.status == 400 || e.status == 404)) {
+                    pictures[key] = Picture.NONE // Apple has none by that name.
+                } else {
+                    // Without a connection, asking again on every pass over the names would never stop.
+                    delay(PICTURE_PATIENCE)
+                    asked.remove(key)
+                }
             }
             map?.refresh()
         }
@@ -598,5 +602,7 @@ class MapSurface(
         const val MOST_PIXELS = 1200
         /** Across a place's icon in the lists, in pixels. */
         const val FLAT_ICON = 216
+        /** Milliseconds before a picture that couldn't be had is asked for again. */
+        const val PICTURE_PATIENCE = 10_000L
     }
 }
