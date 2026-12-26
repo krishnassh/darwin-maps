@@ -41,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the camera does about the user's position. */
 enum class Tracking { Off, Follow, Heading }
@@ -254,7 +255,9 @@ class MapController(private val context: Context) {
         for (name in list.map { it.icon }.distinct()) {
             if (name.isEmpty() || name in icons) continue
             scope.launch(Dispatchers.Main) {
-                view.icon(name, false)?.let {
+                val picture = if (Photos.isPhoto(name)) withContext(Dispatchers.IO) { Photos.load(context, name) }
+                else view.icon(name, false)
+                picture?.let {
                     icons[name] = it
                     draw()
                 }

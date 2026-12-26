@@ -185,8 +185,12 @@ private fun Browse(library: Library, from: LatLon?, bottom: Dp, act: HomeActions
                         if (it < 150) "Close by" else formatDistance(it, imperial())
                     }
                 }
-                Shortcut("Home", away(library.home), { act.shortcut("home") }) { Disc(Icons.Home, CYAN, BIG) }
-                Shortcut("Work", away(library.work), { act.shortcut("work") }) { Disc(Icons.Work, BROWN, BIG) }
+                Shortcut("Home", away(library.home), { act.shortcut("home") }) {
+                    Own(library.home) { Disc(Icons.Home, CYAN, BIG) }
+                }
+                Shortcut("Work", away(library.work), { act.shortcut("work") }) {
+                    Own(library.work) { Disc(Icons.Work, BROWN, BIG) }
+                }
                 library.favourites.take(8).forEach { place ->
                     Shortcut(place.name, away(place), { act.open(place) }) { PlaceIcon(place.icon, BIG) }
                 }
@@ -219,6 +223,12 @@ private fun Browse(library: Library, from: LatLon?, bottom: Dp, act: HomeActions
 }
 
 private val BIG = 72.dp
+
+/** The picture a place was given, or else the usual one. */
+@Composable
+private fun Own(place: Place?, usual: @Composable () -> Unit) {
+    if (place != null && Photos.isPhoto(place.icon)) PlaceIcon(place.icon, BIG) else usual()
+}
 
 @Composable
 private fun Shortcut(label: String, note: String, onClick: () -> Unit, picture: @Composable () -> Unit) {

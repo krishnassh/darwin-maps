@@ -134,9 +134,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         describe(place)
     }
 
-    /** Renames a place or changes the note about it, wherever it is shown. */
-    fun edit(place: Place, name: String, note: String) {
-        val changed = place.copy(name = name.trim().ifEmpty { place.name }, address = note.trim())
+    /** Changes a place's name, the note about it or its picture, wherever it is shown. */
+    fun edit(place: Place, name: String, note: String, icon: String) {
+        val changed = place.copy(name = name.trim().ifEmpty { place.name }, address = note.trim(), icon = icon)
         library.edit(place, changed)
         fun swap(it: Place) = if (it.location == place.location) changed else it
         sessions = sessions.change<Session.Card> { it.copy(place = swap(it.place)) }

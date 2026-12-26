@@ -44,6 +44,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 
 private const val MAP_FAILED = "Can't load the map"
 private val SIDEBAR = 390.dp
@@ -415,7 +417,13 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     val behind = rememberBehind()
     SideEffect { map.view.onFrame = { behind.frame++ } }
     LaunchedEffect(map) { if (!map.works) model.error = "This phone can't draw the map: it has no Vulkan" }
-    val icons = remember<IconSource> { { name, night -> map.view.icon(name, night)?.asImageBitmap() } }
+    val icons = remember<IconSource> {
+        { name, night ->
+            val picture = if (Photos.isPhoto(name)) withContext(Dispatchers.IO) { Photos.load(context, name) }
+            else map.view.icon(name, night)
+            picture?.asImageBitmap()
+        }
+    }
     CompositionLocalProvider(LocalBehind provides behind, LocalIcons provides icons) { Box(Modifier.fillMaxSize()) {
         // No keyboard padding: resizing the map under the keyboard makes it redraw.
         Box(Modifier.fillMaxSize().behindGlass(behind)) {
@@ -670,8 +678,8 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                     place,
                     saved = library.isFavourite(place) || library.home?.location == place.location ||
                         library.work?.location == place.location,
-                    onSave = { name, note ->
-                        model.edit(place, name, note)
+                    onSave = { name, note, icon ->
+                        model.edit(place, name, note, icon)
                         focus.clearFocus()
                         page = ""
                     },

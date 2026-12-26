@@ -25,6 +25,11 @@ class Library(context: Context) {
     private var tollsState by mutableStateOf(prefs.getBoolean("avoidTolls", false))
     private var highwaysState by mutableStateOf(prefs.getBoolean("avoidHighways", false))
 
+    init {
+        // Those of places that have been removed since, or whose editing was given up.
+        Photos.sweep(context, (listOfNotNull(home, work) + favourites + recents).map { it.icon })
+    }
+
     var travelMode: String
         get() = travelState
         set(value) { travelState = value; prefs.edit().putString("mode", value).apply() }
@@ -62,7 +67,9 @@ class Library(context: Context) {
     /** A place with the name and note it has here, if it has been saved or looked at. */
     fun known(place: Place): Place {
         val mine = (listOfNotNull(home, work) + favourites + recents).firstOrNull { it.location == place.location }
-        return if (mine == null) place else place.copy(name = mine.name, address = mine.address)
+        return if (mine == null) place else place.copy(
+            name = mine.name, address = mine.address,
+            icon = if (Photos.isPhoto(mine.icon)) mine.icon else place.icon)
     }
 
     /** Gives a place another name and note. One that wasn't saved is saved, or they would be lost. */
