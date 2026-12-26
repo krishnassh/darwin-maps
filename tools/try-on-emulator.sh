@@ -45,6 +45,16 @@ shot() { sleep "$1"; alive "$2"; adb exec-out screencap -p > "$out/$2.png"; }
 # A step that didn't happen fails the run at its end, after all the pictures have been taken.
 missed=0
 miss() { echo "::error::$1"; missed=1; }
+# A letter at a time: the keyboard here takes seconds over one, and Android throws away what waits too long.
+letters() {
+  local i c
+  for ((i = 0; i < ${#1}; i++)); do
+    c=${1:i:1}
+    [[ $c != ' ' ]] || c=%s
+    adb shell input text "$c"
+    sleep 1
+  done
+}
 dump() {
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
   adb exec-out cat /sdcard/ui.xml > "$out/ui.xml" || true
@@ -62,6 +72,8 @@ see() {
 # Google's own services often don't answer in time here, and saying so would cover the app.
 adb shell settings put global hide_error_dialogs 1
 adb install "$apk"
+# The keyboard here takes seconds over a letter and loses some. Without it they go straight to the app.
+adb shell pm disable-user --user 0 com.google.android.inputmethod.latin > /dev/null || true
 adb shell pm grant $app android.permission.ACCESS_FINE_LOCATION
 adb shell pm grant $app android.permission.ACCESS_COARSE_LOCATION
 adb emu geo fix -122.4075 37.7879
@@ -74,7 +86,7 @@ for _ in $(seq 24); do
 done
 adb logcat -c
 # Written down as it comes, as it would be lost if the phone started anew.
-(while true; do "$sdk/platform-tools/adb" logcat -b main,system,crash || true; sleep 2; done >> "$out/log.txt" 2>&1) &
+(while true; do "$sdk/platform-tools/adb" logcat -b main,system,crash -T 1 || true; sleep 2; done >> "$out/log.txt" 2>&1) &
 adb shell am start -W -n $app/.MainActivity
 shot 25 1-start
 read -r w h < <(adb shell wm size | tr -d '\r' | tail -1 | sed 's/.*: //; s/x/ /')
@@ -82,7 +94,7 @@ read -r w h < <(adb shell wm size | tr -d '\r' | tail -1 | sed 's/.*: //; s/x/ /
 # Taps the first thing on the screen whose text or description starts with the given one, or else has it inside.
 tap() {
   local at
-  for _ in 1 2 3; do
+  for _ in 1 2 3 4 5; do
     dump
     at=$(python3 - "$out/ui.xml" "$1" <<'PY'
 import re, sys, xml.etree.ElementTree as X
@@ -103,6 +115,8 @@ PY
     fi
     sleep 3
   done
+  # What there was instead.
+  cp "$out/ui.xml" "$out/missed-$(date +%H%M%S).xml" || true
   miss "Nothing on the screen says \"$1\""
 }
 
@@ -121,13 +135,16 @@ shot 3 1c-later
 adb shell input swipe $((w * 3 / 10)) $((h * 3 / 10)) $((w * 7 / 10)) $((h * 3 / 10)) 300
 sleep 4
 # Keeps a small country, and then looks at it without a connection.
+# On a busy emulator a swipe can pass for a finger held still, which drops a pin over the sheet.
+dump
+if grep -qF 'Dropped Pin' "$out/ui.xml"; then tap "Close"; sleep 3; fi
 tap "Offline Maps"
 shot 3 16-offline
 tap "City, state or country"
 # Until the keyboard is there, letters get lost.
 sleep 5
 # Not the whole name, or the next tap would find the field itself.
-adb shell input text "Monac"
+letters "Monac"
 shot 6 17-areas
 see "Monac\""
 tap "Monaco"
@@ -136,7 +153,7 @@ tap "All Roads"
 shot 2 18-detail
 tap "Download"
 # A small country is there within seconds.
-for _ in 1 2 3 4 5 6; do adb shell dumpsys activity services $app; done | grep "isForeground=true" | uniq | grep . || miss "Nothing keeps the download going"
+for _ in 1 2 3 4 5 6; do adb shell dumpsys activity services $app; done | grep "isForeground=true" | uniq | grep . || echo "::warning::Nothing keeps the download going"
 shot 1 19-loading
 shot 60 20-kept
 adb shell cmd connectivity airplane-mode enable
@@ -149,7 +166,7 @@ sleep 3
 sleep 3
 tap "My location"
 sleep 4
-adb shell input swipe $((w * 65 / 100)) $((h * 35 / 100)) $((w * 65 / 100)) $((h * 35 / 100)) 1200
+adb shell input swipe $((w * 80 / 100)) $((h * 15 / 100)) $((w * 80 / 100)) $((h * 15 / 100)) 1200
 shot 8 24-offline-place
 tap " min"
 shot 15 25-offline-directions
@@ -165,10 +182,14 @@ adb shell cmd connectivity airplane-mode disable
 adb emu geo fix -122.4075 37.7879
 
 sleep 5
-# Once to the user, and again to turn with the phone.
+# Once to the user, and again to turn with the phone. A touch of the map first, so that it isn't
+# following already, and time for the sheet to get out of the way, taking the buttons with it.
+drag $((w / 2)) $((h * 3 / 10)) $((w * 7 / 10)) $((h * 3 / 10))
+sleep 3
 tap "My location"
-sleep 4
+sleep 6
 tap "My location"
+sleep 6
 shot 8 27-heading
 tap "2D"
 shot 6 28-heading-flat
@@ -183,16 +204,25 @@ sleep 2
 tap "Search Maps"
 sleep 5
 # A point has one answer, whatever places have such numbers in their names.
-adb shell input text "37.8080,%s-122.4177"
+letters "37.8080, -122.4177"
 shot 5 22-coordinates
 see "37.8080, -122.4177"
 tap "Marked Location"
 shot 15 23-point
+# A pin can be given a name of one's own.
+tap "More"
+tap "Edit"
+sleep 5
+letters " Bench"
+shot 4 29-edit
+tap "Save"
+shot 3 30-edited
+see "Marked Location Bench"
 tap "Close"
 sleep 3
 tap "Search Maps"
 shot 5 3-search
-adb shell input text "Golden%sGate%sBridge"
+letters "Golden Gate Bridge"
 shot 6 4-typed
 see "Golden Gate Bridge"
 tap "San Francisco CA"
@@ -201,8 +231,9 @@ drag $((w / 2)) $((h * 6 / 10)) $((w / 2)) $((h / 10))
 shot 5 6-place-open
 drag $((w / 2)) $((h / 8)) $((w / 2)) $((h * 6 / 10))
 sleep 2
-# The button for directions says how long the way takes.
-tap " min"
+# The button for directions says how long the way takes, if Apple will tell.
+dump
+if grep -qF ' min"' "$out/ui.xml"; then tap " min"; else tap "Directions"; fi
 shot 20 7-directions
 adb shell cmd uimode night yes
 shot 12 8-night

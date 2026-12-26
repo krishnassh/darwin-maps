@@ -36,7 +36,7 @@ jobs:
   try:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     # Not with SwiftShader: there the emulator itself waits for a fence that never comes, and the app with it.
     strategy:
       fail-fast: false
