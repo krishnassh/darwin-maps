@@ -102,7 +102,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         typing = viewModelScope.launch {
             delay(120)
-            attempt { suggestions = apple.search(text, near, 12) }
+            attempt {
+                suggestions = apple.search(text, near, 12)
+                // What went wrong for an earlier letter is no longer so.
+                error = null
+            }
         }
     }
 
@@ -311,10 +315,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             block()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: MapsException) {
-            error = e.message
         } catch (e: java.io.IOException) {
-            error = "Can't reach Apple Maps"
+            error = explain(e)
         } catch (e: org.json.JSONException) {
             error = "Apple Maps sent an answer the app can't read"
         }
