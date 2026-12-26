@@ -143,7 +143,26 @@ adb shell cmd connectivity airplane-mode enable
 # The search was cleared by the download, so this is the map on the phone.
 tap "Monaco"
 shot 12 21-without-connection
+# Directions there and then, with no connection, over the map just kept.
+adb emu geo fix 7.4197 43.7311
+sleep 3
+sleep 3
+tap "My location"
+sleep 4
+adb shell input swipe $((w * 65 / 100)) $((h * 35 / 100)) $((w * 65 / 100)) $((h * 35 / 100)) 1200
+shot 8 24-offline-place
+tap " min"
+shot 15 25-offline-directions
+see "Offline, without traffic"
+tap "GO"
+shot 12 26-offline-navigation
+adb shell input keyevent BACK
+sleep 3
+tap "Close"
+sleep 2
+tap "Close"
 adb shell cmd connectivity airplane-mode disable
+adb emu geo fix -122.4075 37.7879
 
 sleep 5
 tap "Map modes"
