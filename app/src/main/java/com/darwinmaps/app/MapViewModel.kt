@@ -7,45 +7,69 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.darwinmaps.app.apple.AppleMaps
+import com.darwinmaps.app.apple.network
+import com.darwinmaps.app.routing.OfflineRoutes
+import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the user is looking at, and the requests that fill it in. */
 class MapViewModel(app: Application) : AndroidViewModel(app) {
-    private val api = MapsApi { EmbeddedServer.connect(app).get(it) }
+    private val apple = AppleMaps(
+        network, Locale.getDefault().toLanguageTag(), Locale.getDefault().country.ifEmpty { "US" })
 
     val library = Library(app)
+    private val offline = OfflineRoutes(OfflineLibrary.of(app).offline)
     /** "home", "work" or "favourite" while the next place chosen is to be saved as that. */
     var saving by mutableStateOf<String?>(null)
 
     var query by mutableStateOf("")
-    var places by mutableStateOf<List<Place>>(emptyList())
-        private set
-    var selected by mutableStateOf<Place?>(null)
-        private set
-
+    /** Everything that is open, from which the rest of the screen follows. */
+    private var sessions by mutableStateOf(Sessions())
+    val places get() = sessions.find<Session.Results>()?.places.orEmpty()
+    val selected get() = sessions.find<Session.Card>()?.place
     /** More about the chosen place, once it has arrived. */
-    var details by mutableStateOf<PlaceDetails?>(null)
-        private set
+    val details get() = sessions.find<Session.Card>()?.details
     private var detailing: Job? = null
+    /** How long it takes to get to the chosen place, once known. */
+    var seconds by mutableStateOf<Int?>(null)
+        private set
+    private var timing: Job? = null
 
+    /** Works out how long it takes to get to the chosen place. */
+    fun time(from: LatLon?) {
+        timing?.cancel()
+        seconds = null
+        val to = selected ?: return
+        // Not for a whole country, or somewhere too far to go.
+        if (from == null || distanceMeters(from, to.location) > 1_000_000) return
+        timing = viewModelScope.launch {
+            delay(400)
+            val driving = library.travelMode == "driving"
+            seconds = apple.time(from, to.location, library.travelMode,
+                library.avoidTolls && driving, library.avoidHighways && driving)
+                ?: offline.routes(from, to.location, library.travelMode, library.avoidHighways && driving)
+                    ?.minOfOrNull { it.seconds }
+        }
+    }
+
+    private val planning get() = sessions.find<Session.Planning>()
     /** Set while directions are shown. */
-    var destination by mutableStateOf<Place?>(null)
-        private set
-    private var origin: LatLon? = null
-    var mode by mutableStateOf("driving")
-        private set
-    var routes by mutableStateOf<List<Route>>(emptyList())
-        private set
-    var selectedRoute by mutableIntStateOf(0)
-    var navigating by mutableStateOf(false)
-        private set
-    var rerouting by mutableStateOf(false)
-        private set
+    val destination get() = planning?.to
+    val mode get() = planning?.mode ?: library.travelMode
+    val routes get() = planning?.routes.orEmpty()
+    var selectedRoute: Int
+        get() = planning?.chosen ?: 0
+        set(value) {
+            sessions = sessions.change<Session.Planning> { it.copy(chosen = value) }
+        }
+    val navigating get() = sessions.top is Session.Navigating
+    val rerouting get() = sessions.find<Session.Navigating>()?.rerouting == true
     var following by mutableStateOf(true)
 
     /** Matches for what is being typed. */
@@ -53,8 +77,6 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var typing: Job? = null
 
-    var styles by mutableStateOf<List<MapStyle>>(emptyList())
-        private set
     var mapType by mutableStateOf("")
 
     var loading by mutableStateOf(false)
@@ -63,17 +85,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     private var request: Job? = null
 
-    init {
-        loadStyles()
-    }
-
-    fun loadStyles() {
-        viewModelScope.launch {
-            attempt {
-                styles = api.styles()
-            }
-        }
-    }
+    suspend fun areas(name: String) = apple.areas(name)
 
     /** Updates the text and, once typing pauses, the matches under it. */
     fun type(text: String, near: LatLon?) {
@@ -83,20 +95,34 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             suggestions = emptyList()
             return
         }
+        // Apple would look for places with these numbers in their names.
+        Coordinates.read(text)?.let {
+            suggestions = listOf(Coordinates.place(it))
+            return
+        }
         typing = viewModelScope.launch {
             delay(120)
-            attempt { suggestions = api.search(text, near, 12) }
+            attempt {
+                suggestions = apple.search(text, near, 12)
+                // What went wrong for an earlier letter is no longer so.
+                error = null
+            }
         }
     }
 
     fun search(text: String, near: LatLon?) {
         if (text.isBlank()) return
         query = text
-        find { api.search(text, near) }
+        Coordinates.read(text)?.let {
+            clearResults()
+            return select(Coordinates.place(it))
+        }
+        find { apple.search(text, near) }
     }
 
     /** Opens a place, saving it if that is what it was searched for. */
-    fun select(place: Place) {
+    fun select(found: Place) {
+        val place = library.known(found)
         when (saving) {
             "home" -> library.saveHome(place)
             "work" -> library.saveWork(place)
@@ -104,34 +130,65 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         saving = null
         library.visited(place)
-        selected = place
+        sessions = sessions.open(Session.Card(place))
         describe(place)
+    }
+
+    /** Changes a place's name, the note about it or its picture, wherever it is shown. */
+    fun edit(place: Place, name: String, note: String, icon: String) {
+        val changed = place.copy(name = name.trim().ifEmpty { place.name }, address = note.trim(), icon = icon)
+        library.edit(place, changed)
+        fun swap(it: Place) = if (it.location == place.location) changed else it
+        sessions = sessions.change<Session.Card> { it.copy(place = swap(it.place)) }
+            .change<Session.Results> { it.copy(places = it.places.map(::swap)) }
+    }
+
+    /** Opens a place tapped on the map, which only says its name, and then looks it up. */
+    fun open(name: String, at: LatLon, icon: String) {
+        val shown = name.replace('\n', ' ')
+        val known = Place("", shown, "", at, icon)
+        sessions = sessions.open(Session.Card(known))
+        detailing?.cancel()
+        detailing = viewModelScope.launch {
+            val found = try {
+                apple.search(shown, at, 12).filter { distanceMeters(it.location, at) < 300 }
+                    .let { near -> near.firstOrNull { it.name.equals(shown, true) } ?: near.firstOrNull() }
+            } catch (e: java.io.IOException) {
+                null // The card still shows the name and the way there.
+            }
+            if (selected != known) return@launch
+            // The pin stays where the map has it.
+            select(found?.copy(name = shown, location = at, icon = icon) ?: known)
+        }
     }
 
     /** Fetches what there is to say about a place. Without it the card shows the basics. */
     private fun describe(place: Place) {
         detailing?.cancel()
-        if (details?.id == place.id || !PlaceDetails.hasPage(place.id)) return
-        details = null
+        val point = Coordinates.isPoint(place)
+        if (!point && !PlaceDetails.hasPage(place.id)) return
         detailing = viewModelScope.launch {
-            try {
-                details = api.place(place.id, Locale.getDefault().toLanguageTag(), imperial())
-            } catch (e: ServerException) {
-                // Nothing more is known.
+            val details = try {
+                if (point) apple.address(place.location) else apple.place(place.id, imperial())
             } catch (e: java.io.IOException) {
+                null
             } catch (e: org.json.JSONException) {
+                null
+            }
+            sessions = sessions.change<Session.Card> {
+                if (it.place == place) it.copy(details = details) else it
             }
         }
     }
 
     fun deselect() {
-        selected = null
+        if (sessions.top is Session.Card) sessions = Sessions(sessions.stack.dropLast(1))
     }
 
     fun category(label: String, near: LatLon) {
         query = label
         find {
-            api.category(label.lowercase(Locale.ROOT), near)
+            apple.category(label.lowercase(Locale.ROOT), near)
                 .sortedBy { distanceMeters(near, it.location) }
         }
     }
@@ -139,93 +196,99 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun find(fetch: suspend () -> List<Place>) {
         clearResults()
         start {
-            places = fetch()
-            if (places.isEmpty()) error = "No results"
+            val found = fetch()
+            sessions = Sessions().open(Session.Results(found))
+            if (found.isEmpty()) error = "No results"
         }
     }
 
     fun directions(to: Place, from: LatLon?) {
         if (from == null) return fail("Your location is needed for directions")
-        mode = library.travelMode
-        start { route(from, to) }
+        plan(from, to, library.travelMode)
     }
 
-    private suspend fun route(from: LatLon, to: Place) {
-        origin = from
-        destination = to
-        routes = emptyList()
-        selectedRoute = 0
-        routes = fetchRoutes(from, to)
-        if (routes.isEmpty()) error = "No route found"
+    private fun plan(from: LatLon, to: Place, mode: String) {
+        sessions = sessions.open(Session.Planning(from, to, mode))
+        start {
+            val found = fetchRoutes(from, to, mode)
+            sessions = sessions.change<Session.Planning> { it.copy(routes = found) }
+            if (found.isEmpty()) error = "No route found"
+        }
     }
 
-    private suspend fun fetchRoutes(from: LatLon, to: Place) =
-        api.routes(
-            from, to.location, mode, Locale.getDefault().toLanguageTag(),
-            listOfNotNull(
-                "tolls".takeIf { library.avoidTolls },
-                "highways".takeIf { library.avoidHighways },
-            ).joinToString(",").takeIf { mode == "driving" && it.isNotEmpty() },
-        )
+    /** Asks over the network, and failing that finds the way over the maps kept on the phone. */
+    private suspend fun fetchRoutes(from: LatLon, to: Place, mode: String): List<Route> {
+        val driving = mode == "driving"
+        suspend fun online() = apple.routes(
+            from, to.location, mode,
+            avoidTolls = library.avoidTolls && driving,
+            avoidHighways = library.avoidHighways && driving)
+        if (!offline.covers(from, to.location)) return online()
+        val failure = try {
+            // A connection that only seems to be there must not keep anyone waiting.
+            withTimeoutOrNull(PATIENCE) { online() }?.let { return it }
+            IOException("No answer")
+        } catch (e: IOException) {
+            e
+        }
+        val found = offline.routes(from, to.location, mode, library.avoidHighways && driving) ?: throw failure
+        if (found.isEmpty()) throw MapsException("The maps on this phone don't join these places")
+        return found
+    }
 
     fun changeMode(newMode: String) {
-        val from = origin ?: return
-        val to = destination ?: return
-        mode = newMode
-        start { route(from, to) }
+        planning?.let { plan(it.from, it.to, newMode) }
     }
 
     /** Replaces the route while navigating. The old one stays if the request fails. */
     fun reroute(from: LatLon) {
-        val to = destination ?: return
-        rerouting = true
+        val now = planning ?: return
+        sessions = sessions.change<Session.Navigating> { it.copy(rerouting = true) }
         start {
             try {
-                val found = fetchRoutes(from, to)
-                if (found.isNotEmpty()) {
-                    origin = from
-                    selectedRoute = 0
-                    routes = found
+                val found = fetchRoutes(from, now.to, now.mode)
+                if (found.isNotEmpty()) sessions = sessions.change<Session.Planning> {
+                    it.copy(from = from, routes = found, chosen = 0)
                 }
             } finally {
-                rerouting = false
+                sessions = sessions.change<Session.Navigating> { it.copy(rerouting = false) }
             }
         }
     }
 
     fun startNavigation() {
         error = null
-        navigating = true
+        sessions = sessions.open(Session.Navigating())
         following = true
     }
 
     fun endNavigation() {
         if (rerouting) request?.cancel()
-        navigating = false
-        rerouting = false
+        if (navigating) sessions = sessions.back()
         error = null
     }
 
-    val canGoBack get() = navigating || destination != null || selected != null || places.isNotEmpty()
+    val canGoBack get() = sessions.stack.isNotEmpty()
 
     fun back() {
-        when {
-            navigating -> endNavigation()
-            destination != null -> closeDirections()
-            selected != null && places.size > 1 -> selected = null
-            else -> clear()
+        when (sessions.top) {
+            is Session.Navigating -> endNavigation()
+            is Session.Planning -> closeDirections()
+            else -> {
+                request?.cancel()
+                detailing?.cancel()
+                sessions = sessions.back()
+                if (!canGoBack) clear()
+            }
         }
     }
 
     /** Returns to what was on screen before directions: the results, or the plain map. */
     fun closeDirections() {
         request?.cancel()
-        destination = null
-        origin = null
-        routes = emptyList()
-        selectedRoute = 0
+        sessions = Sessions(sessions.stack.takeWhile { it !is Session.Planning })
         error = null
-        if (places.isEmpty() && selected == null) query = ""
+        if (!canGoBack) query = ""
     }
 
     fun clear() {
@@ -238,12 +301,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         typing?.cancel()
         suggestions = emptyList()
         request?.cancel()
-        places = emptyList()
-        selected = null
-        destination = null
-        origin = null
-        routes = emptyList()
-        selectedRoute = 0
+        detailing?.cancel()
+        sessions = Sessions()
         error = null
     }
 
@@ -266,12 +325,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             block()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: ServerException) {
-            error = e.message
         } catch (e: java.io.IOException) {
-            error = "The maps server stopped responding"
+            error = explain(e)
         } catch (e: org.json.JSONException) {
-            error = "The maps server sent an answer the app can't read"
+            error = "Apple Maps sent an answer the app can't read"
         }
+    }
+
+    private companion object {
+        /** Milliseconds that directions are waited for when they can be worked out on the phone. */
+        const val PATIENCE = 9_000L
     }
 }

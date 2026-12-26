@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.view.Choreographer
 import android.view.Surface
 import android.view.WindowManager
 import java.util.concurrent.CopyOnWriteArrayList
@@ -12,27 +13,30 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.exp
 import kotlin.math.hypot
-import org.maplibre.android.location.CompassEngine
-import org.maplibre.android.location.CompassListener
 
 /**
  * Which way the user faces, in degrees from north, smoothed so the map neither shivers nor
  * lags. It holds up whether the phone is flat or upright, where the usual azimuth flips.
+ * Listeners hear of it once for each frame on the screen while it changes.
  */
-class Compass(context: Context) : CompassEngine, SensorEventListener {
+class Compass(context: Context) : SensorEventListener, Choreographer.FrameCallback {
     private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     @Suppress("DEPRECATION")
     private val display =
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
-    private val listeners = CopyOnWriteArrayList<CompassListener>()
+    private val listeners = CopyOnWriteArrayList<(Float) -> Unit>()
     private val matrix = FloatArray(9)
     private var heading = Float.NaN
     private var time = 0L
-    private var accuracy = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
+    /** What was last told, on its way to [heading]. */
+    private var told = Float.NaN
+    private var frame = 0L
+    private var moving = false
 
-    override fun addCompassListener(listener: CompassListener) {
+    fun add(listener: (Float) -> Unit) {
         if (listeners.isEmpty()) {
             heading = Float.NaN
+            told = Float.NaN
             sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
                 sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
             }
@@ -40,14 +44,14 @@ class Compass(context: Context) : CompassEngine, SensorEventListener {
         listeners.addIfAbsent(listener)
     }
 
-    override fun removeCompassListener(listener: CompassListener) {
+    fun remove(listener: (Float) -> Unit) {
         listeners.remove(listener)
-        if (listeners.isEmpty()) sensors.unregisterListener(this)
+        if (listeners.isEmpty()) {
+            sensors.unregisterListener(this)
+            Choreographer.getInstance().removeFrameCallback(this)
+            moving = false
+        }
     }
-
-    override fun getLastHeading() = if (heading.isNaN()) 0f else heading
-
-    override fun getLastAccuracySensorStatus() = accuracy
 
     override fun onSensorChanged(event: SensorEvent) {
         SensorManager.getRotationMatrixFromVector(matrix, event.values)
@@ -80,11 +84,22 @@ class Compass(context: Context) : CompassEngine, SensorEventListener {
             }
             heading = (heading + turn * (1 - exp(-elapsed / lag)) + 360) % 360
         }
-        listeners.forEach { it.onCompassChanged(heading) }
+        if (moving) return
+        moving = true
+        frame = 0
+        Choreographer.getInstance().postFrameCallback(this)
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-        this.accuracy = accuracy
-        listeners.forEach { it.onCompassAccuracyChange(accuracy) }
+    /** The sensor has its own rhythm, which on the screen would look like stuttering. */
+    override fun doFrame(now: Long) {
+        val seconds = if (frame == 0L) 1 / 60f else ((now - frame) / 1e9f).coerceIn(0f, 0.1f)
+        frame = now
+        val turn = if (told.isNaN()) 0f else (heading - told + 540) % 360 - 180
+        moving = abs(turn) > 0.05f
+        told = if (moving) (told + turn * (1 - exp(-seconds / 0.09f)) + 360) % 360 else heading
+        if (moving) Choreographer.getInstance().postFrameCallback(this)
+        listeners.forEach { it(told) }
     }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 }
