@@ -106,6 +106,8 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             }
         }
     }
+    val moving = rememberCoroutineScope()
+    val sheet = remember { SheetState(moving) }
     var tracking by remember { mutableStateOf(Tracking.Off) }
     val library = model.library
 
@@ -124,7 +126,11 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 map.following = false
             }
         }
-        map.onTracking = { tracking = it }
+        map.onTracking = {
+            tracking = it
+            // Out of the way, so that there is room ahead.
+            if (it == Tracking.Heading) sheet.go(Stop.Low)
+        }
         map.onHold = { at ->
             if (!model.navigating && model.destination == null) {
                 model.select(Coordinates.place(at, "Dropped Pin"))
@@ -184,8 +190,6 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     val wide = with(density) { window.width.toDp() } >= 700.dp
     val under = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 6.dp, 20.dp)
     val over = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val moving = rememberCoroutineScope()
-    val sheet = remember { SheetState(moving) }
     // These sheets are only as tall as what is in them.
     var fitted by remember(showing) { mutableIntStateOf(0) }
     val stops = with(density) {
@@ -421,6 +425,8 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 rerouting = model.rerouting,
                 headingUp = headingUp,
                 onHeading = ::toggleHeading,
+                tilted = map.tilted,
+                onTilt = map::toggleTilt,
                 spoken = library.spoken,
                 onFix = { fix ->
                     last.fix = fix

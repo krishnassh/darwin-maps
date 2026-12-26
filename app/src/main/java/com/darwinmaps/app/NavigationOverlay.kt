@@ -43,6 +43,8 @@ fun NavigationOverlay(
     rerouting: Boolean,
     headingUp: Boolean,
     onHeading: () -> Unit,
+    tilted: Boolean,
+    onTilt: () -> Unit,
     spoken: Boolean,
     onFix: (Guidance) -> Unit,
     onRecenter: () -> Unit,
@@ -203,7 +205,10 @@ fun NavigationOverlay(
                     Text(if (imperial) "mph" else "km/h", size = 11.sp, color = secondaryInk())
                 }
                 Spacer(Modifier.weight(1f))
-                Column(Modifier.glass(24.dp)) {
+                Column(Modifier.glass(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.pressable(onTilt).size(48.dp), contentAlignment = Alignment.Center,
+                    ) { Text(if (tilted) "2D" else "3D", weight = FontWeight.SemiBold) }
                     MapButton(if (overview) Icons.Located else Icons.Route,
                         if (overview) "Return to the turns" else "See the whole route") {
                         if (overview) onRecenter() else onOverview(now?.along ?: 0.0)

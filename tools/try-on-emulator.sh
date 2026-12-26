@@ -165,6 +165,17 @@ adb shell cmd connectivity airplane-mode disable
 adb emu geo fix -122.4075 37.7879
 
 sleep 5
+# Once to the user, and again to turn with the phone.
+tap "My location"
+sleep 4
+tap "My location"
+shot 8 27-heading
+tap "2D"
+shot 6 28-heading-flat
+tap "3D"
+sleep 2
+tap "My location"
+sleep 3
 tap "Map modes"
 shot 4 2-modes
 tap "Close"

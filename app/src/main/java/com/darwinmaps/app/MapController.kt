@@ -118,7 +118,7 @@ class MapController(private val context: Context) {
         // The flight's end calls this again.
         if (tracking == Tracking.Off || puck != null || flight?.isRunning == true) return
         val from = view.camera.lower
-        val to = middle
+        val to = anchor(tracking)
         if (abs(to - from) < 1) return
         leaning = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 350
@@ -130,6 +130,14 @@ class MapController(private val context: Context) {
 
     /** How far below the middle of the screen the middle of that part is. */
     private val middle get() = (top - bottom) / 2.0
+
+    /** Where the user is kept: in the middle, but low down while the map turns with the phone, to show more ahead. */
+    private fun anchor(tracking: Tracking) =
+        if (tracking != Tracking.Heading) middle else top + (view.height - top - bottom) * 0.72 - view.height / 2.0
+
+    private val preferences = context.getSharedPreferences("map", Context.MODE_PRIVATE)
+    /** Whether the user would rather look straight down while the map follows them. */
+    private var flat = preferences.getBoolean("flat", false)
 
     var onPlaceTap: (Int) -> Unit = {}
     var onRouteTap: (Int) -> Unit = {}
@@ -432,10 +440,13 @@ class MapController(private val context: Context) {
         val at = user ?: return
         val next = if (tracking == Tracking.Follow) Tracking.Heading else Tracking.Follow
         val camera = view.camera
-        fly(camera.copy(
-            x = Mercator.x(at.lon), y = Mercator.y(at.lat), zoom = maxOf(camera.zoom, 16.0), lower = middle,
-            bearing = if (next == Tracking.Heading) userHeading ?: 0.0 else 0.0), 600)
+        val heading = next == Tracking.Heading
+        // Before the flight, or its end would take the user back to the middle.
         tracking = next
+        fly(camera.copy(
+            x = Mercator.x(at.lon), y = Mercator.y(at.lat), zoom = maxOf(camera.zoom, 16.0), lower = anchor(next),
+            bearing = if (heading) userHeading ?: 0.0 else 0.0,
+            tilt = if (heading && !flat) FOLLOWING_TILT else 0.0), 600)
     }
 
     /** The phone's position, if the map is showing it. */
@@ -488,11 +499,24 @@ class MapController(private val context: Context) {
 
     fun northUp() {
         if (tracking == Tracking.Heading) tracking = Tracking.Follow
-        fly(view.camera.copy(bearing = 0.0, tilt = 0.0), 300)
+        fly(view.camera.copy(bearing = 0.0, tilt = 0.0, lower = anchor(tracking)), 300)
     }
 
     /** Looks at the map from the side, or from above again. */
-    fun toggleTilt() = fly(view.camera.let { it.copy(tilt = if (it.tilt > 1) 0.0 else 50.0, zoom = maxOf(it.zoom, 15.0)) }, 500)
+    fun toggleTilt() {
+        val camera = view.camera
+        val side = camera.tilt <= 1
+        // While the map follows, the choice is remembered.
+        if (puck != null || tracking == Tracking.Heading) {
+            flat = !side
+            preferences.edit().putBoolean("flat", flat).apply()
+        }
+        if (puck != null) {
+            if (following) recentre() else fly(camera.copy(tilt = if (side) FOLLOWING_TILT else 0.0), 500)
+        } else {
+            fly(camera.copy(tilt = if (side) FOLLOWING_TILT else 0.0, zoom = maxOf(camera.zoom, 15.0)), 500)
+        }
+    }
 
     fun goTo(location: LatLon, zoom: Double = 15.0) = whenSized {
         tracking = Tracking.Off
@@ -611,7 +635,7 @@ class MapController(private val context: Context) {
         val at = puck ?: return null
         return view.camera.copy(
             x = Mercator.x(at.lng), y = Mercator.y(at.lat), zoom = shownZoom, bearing = heading(at),
-            tilt = PositionController.tilt(shownZoom, density), lower = view.height * 0.2)
+            tilt = if (flat) 0.0 else PositionController.tilt(shownZoom, density), lower = view.height * 0.2)
     }
 
     fun stopFollowing() {
@@ -729,6 +753,8 @@ class MapController(private val context: Context) {
 
     private companion object {
         const val BLUE = 0x007aff
+        /** Degrees from straight down that the map is seen from, from the side. */
+        const val FOLLOWING_TILT = 50.0
         const val OPAQUE = 0xff shl 24
         /** Points of a route drawn together, near enough to each other for precise floats. */
         const val PIECE = 400
