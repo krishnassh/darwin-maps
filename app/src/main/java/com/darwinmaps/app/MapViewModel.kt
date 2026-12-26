@@ -121,7 +121,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens a place, saving it if that is what it was searched for. */
-    fun select(place: Place) {
+    fun select(found: Place) {
+        val place = library.known(found)
         when (saving) {
             "home" -> library.saveHome(place)
             "work" -> library.saveWork(place)
@@ -131,6 +132,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         library.visited(place)
         sessions = sessions.open(Session.Card(place))
         describe(place)
+    }
+
+    /** Renames a place or changes the note about it, wherever it is shown. */
+    fun edit(place: Place, name: String, note: String) {
+        val changed = place.copy(name = name.trim().ifEmpty { place.name }, address = note.trim())
+        library.edit(place, changed)
+        fun swap(it: Place) = if (it.location == place.location) changed else it
+        sessions = sessions.change<Session.Card> { it.copy(place = swap(it.place)) }
+            .change<Session.Results> { it.copy(places = it.places.map(::swap)) }
     }
 
     /** Opens a place tapped on the map, which only says its name, and then looks it up. */

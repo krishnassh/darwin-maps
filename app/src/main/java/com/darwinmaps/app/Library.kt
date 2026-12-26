@@ -59,6 +59,33 @@ class Library(context: Context) {
         write("recents", recents)
     }
 
+    /** A place with the name and note it has here, if it has been saved or looked at. */
+    fun known(place: Place): Place {
+        val mine = (listOfNotNull(home, work) + favourites + recents).firstOrNull { it.location == place.location }
+        return if (mine == null) place else place.copy(name = mine.name, address = mine.address)
+    }
+
+    /** Gives a place another name and note. One that wasn't saved is saved, or they would be lost. */
+    fun edit(place: Place, changed: Place) {
+        fun swap(list: List<Place>) = list.map { if (it.location == place.location) changed else it }
+        val saved = home?.location == place.location || work?.location == place.location || isFavourite(place)
+        if (home?.location == place.location) saveHome(changed)
+        if (work?.location == place.location) saveWork(changed)
+        favourites = if (saved) swap(favourites) else listOf(changed) + favourites
+        recents = swap(recents)
+        write("favourites", favourites)
+        write("recents", recents)
+    }
+
+    /** Forgets a saved place altogether. */
+    fun remove(place: Place) {
+        if (home?.location == place.location) { home = null; write("home", emptyList()) }
+        if (work?.location == place.location) { work = null; write("work", emptyList()) }
+        favourites = favourites.filter { it.location != place.location }
+        write("favourites", favourites)
+        forget(place)
+    }
+
     private fun read(key: String): List<Place> = runCatching {
         JSONArray(prefs.getString(key, "[]")).objects().map {
             Place(

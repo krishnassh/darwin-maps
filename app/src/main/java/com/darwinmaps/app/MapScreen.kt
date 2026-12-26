@@ -297,6 +297,11 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     }
 
     var page by rememberSaveable { mutableStateOf("") }
+    var editing by remember { mutableStateOf<Place?>(null) }
+    fun edit(place: Place) {
+        editing = place
+        page = "edit"
+    }
     fun showMap() {
         focus.clearFocus()
         searching = false
@@ -389,6 +394,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             else choose(Coordinates.place(here)
                 .also { if (!library.isFavourite(it)) library.toggleFavourite(it) })
         }
+        override fun edit(place: Place) = edit(place)
         override fun offline() { page = "offline" }
         override fun preferences() { page = "preferences" }
         override fun about() { page = "about" }
@@ -589,6 +595,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 contentAlignment = Alignment.Center,
             ) {
                 PlaceBar(library.isFavourite(selected), { library.toggleFavourite(selected) }, listOf(
+                    Choice("Edit", Icons.Edit) { edit(selected) },
                     Choice("Set as Home", Icons.Home) { library.saveHome(selected) },
                     Choice("Set as Work", Icons.Work) { library.saveWork(selected) },
                     Choice("Share", Icons.Share) { share(selected.name, link(selected)) },
@@ -658,6 +665,23 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                     // Without it the download goes on all the same, only without telling.
                     if (Build.VERSION.SDK_INT >= 33) askNotices.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }, onClose = close)
+            "edit" -> editing?.let { place ->
+                EditPage(
+                    place,
+                    saved = library.isFavourite(place) || library.home?.location == place.location ||
+                        library.work?.location == place.location,
+                    onSave = { name, note ->
+                        model.edit(place, name, note)
+                        focus.clearFocus()
+                        page = ""
+                    },
+                    onRemove = {
+                        library.remove(place)
+                        focus.clearFocus()
+                        page = ""
+                    },
+                    onClose = close)
+            }
             "about" -> AboutPage(context, close) { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
             "steps" -> if (route != null && destination != null) StepsPage(route, destination, imperial(), close)
         }

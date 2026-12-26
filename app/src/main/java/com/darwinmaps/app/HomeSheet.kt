@@ -47,6 +47,7 @@ interface HomeActions {
     fun allRecents()
     fun shareLocation()
     fun markLocation()
+    fun edit(place: Place)
     fun offline()
     fun preferences()
     fun about()
@@ -242,6 +243,7 @@ private fun Recents(library: Library, from: LatLon?, most: Int, act: HomeActions
 /** What can be done with a place in a list. */
 fun choices(library: Library, place: Place, act: HomeActions): List<Choice> = listOfNotNull(
     Choice("Directions", Icons.Route) { act.directions(place) },
+    Choice("Edit", Icons.Edit) { act.edit(place) },
     if (library.isFavourite(place)) Choice("Remove from Places", Icons.StarOutline) { library.toggleFavourite(place) }
     else Choice("Add to Places", Icons.Star) { library.toggleFavourite(place) },
     if (place in library.recents) Choice("Remove from Recents", Icons.Delete, danger = true) { library.forget(place) }
