@@ -19,6 +19,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -506,12 +514,16 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                     }
                 }
             }
-            if (map.close || map.tilted) Box(
-                Modifier.align(Alignment.BottomStart).above()
-                    .padding(start = (if (wide) SIDEBAR else 0.dp) + 14.dp)
-                    .glass(24.dp, ::seen).pressable(map::toggleTilt).size(48.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(if (map.tilted) "2D" else "3D", weight = FontWeight.SemiBold) }
+            AnimatedVisibility(
+                map.close || map.tilted,
+                Modifier.align(Alignment.BottomStart).above().padding(start = (if (wide) SIDEBAR else 0.dp) + 14.dp),
+                enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut(),
+            ) {
+                Box(
+                    Modifier.glass(24.dp, ::seen).pressable(map::toggleTilt).size(48.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(if (map.tilted) "2D" else "3D", weight = FontWeight.SemiBold) }
+            }
 
             MapSheet(sheet, under, if (wide) SIDEBAR else Dp.Unspecified) {
                 key(showing) {
@@ -615,7 +627,10 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             Modifier.fillMaxWidth().statusBarsPadding().padding(top = if (navigating) 190.dp else 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (!navigating && (!locationAllowed || !locationOn) && sheet.stop != Stop.Full) {
+            AnimatedVisibility(
+                !navigating && (!locationAllowed || !locationOn) && sheet.stop != Stop.Full,
+                enter = appear, exit = vanish,
+            ) {
                 Row(
                     Modifier.glass(22.dp)
                         .pressable({
@@ -629,10 +644,16 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                     Icon(Icons.Chevron, null, color = secondaryInk(), size = 20.dp)
                 }
             }
-            if (model.loading && destination == null) Box(
-                Modifier.padding(top = 8.dp).glass(20.dp).padding(horizontal = 18.dp, vertical = 10.dp),
-            ) { Text("Searching…", size = 15.sp, weight = FontWeight.Medium) }
-            model.error?.let { message ->
+            AnimatedVisibility(model.loading && destination == null, enter = appear, exit = vanish) {
+                Box(Modifier.padding(top = 8.dp).glass(20.dp).padding(horizontal = 18.dp, vertical = 10.dp)) {
+                    Text("Searching…", size = 15.sp, weight = FontWeight.Medium)
+                }
+            }
+            // What it said stays while it goes away.
+            var said by remember { mutableStateOf("") }
+            model.error?.let { said = it }
+            AnimatedVisibility(model.error != null, enter = appear, exit = vanish) {
+                val message = said
                 ErrorCard(
                     message,
                     onRetry = if (message == MAP_FAILED) {
@@ -695,6 +716,10 @@ fun MapScreen(model: MapViewModel = viewModel()) {
         }
     } }
 }
+
+// What comes over the map drops in and fades out.
+private val appear = fadeIn() + slideInVertically(spring(dampingRatio = 0.8f)) { -it / 2 }
+private val vanish = fadeOut() + slideOutVertically { -it / 2 }
 
 private fun locationEnabled(context: Context): Boolean {
     val manager = context.getSystemService(LocationManager::class.java) ?: return false

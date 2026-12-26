@@ -10,6 +10,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.text.format.DateFormat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -155,7 +157,7 @@ fun NavigationOverlay(
         CompositionLocalProvider(LocalDark provides true) {
             Column(
                 Modifier.align(Alignment.TopStart).widthIn(max = 460.dp).fillMaxWidth()
-                    .glass(34.dp, tint = Color(0xFF101114), cover = 0.72f),
+                    .glass(34.dp, tint = Color(0xFF101114), cover = 0.72f).animateContentSize(),
             ) {
                 val message = when {
                     now == null -> "Waiting for GPS…"
@@ -221,7 +223,7 @@ fun NavigationOverlay(
                     }
                 }
             }
-            Column(Modifier.glass(34.dp).fillMaxWidth().padding(horizontal = 14.dp)) {
+            Column(Modifier.glass(34.dp).fillMaxWidth().animateContentSize().padding(horizontal = 14.dp)) {
                 var open by remember { mutableStateOf(false) }
                 Row(Modifier.pressable({ open = !open }).height(82.dp), verticalAlignment = Alignment.CenterVertically) {
                     val seconds = now?.remainingSeconds ?: route.seconds
@@ -234,7 +236,8 @@ fun NavigationOverlay(
                     val left = formatDistance(now?.remainingMeters ?: route.meters, imperial)
                     Number(left.substringBefore(' '), left.substringAfter(' ', ""))
                     Box(Modifier.size(44.dp).background(fill(), PillShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Up, if (open) "Less" else "More", Modifier.rotate(if (open) 180f else 0f), size = 28.dp)
+                        val turned by animateFloatAsState(if (open) 180f else 0f, label = "open")
+                        Icon(Icons.Up, if (open) "Less" else "More", Modifier.rotate(turned), size = 28.dp)
                     }
                 }
                 if (open) Row(
