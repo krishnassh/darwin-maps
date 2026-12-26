@@ -154,7 +154,7 @@ shot 8 24-offline-place
 tap " min"
 shot 15 25-offline-directions
 see "Offline, without traffic"
-tap "GO"
+tap "Start navigation"
 shot 12 26-offline-navigation
 adb shell input keyevent BACK
 sleep 3
@@ -197,7 +197,7 @@ adb shell cmd uimode night yes
 shot 12 8-night
 adb shell cmd uimode night no
 sleep 5
-tap "GO"
+tap "Start navigation"
 shot 15 9-navigation
 adb shell input keyevent BACK
 shot 5 10-back

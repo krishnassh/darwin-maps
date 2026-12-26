@@ -232,10 +232,15 @@ fun NavigationOverlay(
                         Icon(Icons.Up, if (open) "Less" else "More", Modifier.rotate(if (open) 180f else 0f), size = 28.dp)
                     }
                 }
-                if (open) {
-                    CapsuleButton("Details", Modifier.fillMaxWidth(), onClick = onSteps)
-                    CapsuleButton("End Route", Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp),
-                        AppleRed, onEnd)
+                if (open) Row(
+                    Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CapsuleButton("Details", Modifier.weight(1f), onClick = onSteps)
+                    Box(
+                        Modifier.pressable(onEnd).size(50.dp).background(AppleRed, PillShape),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Close, "End Route", color = Color.White, size = 28.dp) }
                 }
             }
         }

@@ -122,7 +122,7 @@ private fun RouteCard(
         Box(
             Modifier.pressable(onStart).size(64.dp).background(AppleGreen, RoundedCornerShape(18.dp)),
             contentAlignment = Alignment.Center,
-        ) { Text("GO", color = Color.White, size = 21.sp, weight = FontWeight.Bold) }
+        ) { Icon(Icons.Located, "Start navigation", color = Color.White, size = 34.dp) }
     }
 }
 
