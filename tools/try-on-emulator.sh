@@ -42,6 +42,22 @@ alive() {
   sleep 15
 }
 shot() { sleep "$1"; alive "$2"; adb exec-out screencap -p > "$out/$2.png"; }
+# A step that didn't happen fails the run at its end, after all the pictures have been taken.
+missed=0
+miss() { echo "::error::$1"; missed=1; }
+dump() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+  adb exec-out cat /sdcard/ui.xml > "$out/ui.xml" || true
+}
+# Waits for the screen to say something.
+see() {
+  for _ in 1 2 3 4; do
+    dump
+    grep -qF -- "$1" "$out/ui.xml" && return
+    sleep 3
+  done
+  miss "The screen never said \"$1\""
+}
 
 # Google's own services often don't answer in time here, and saying so would cover the app.
 adb shell settings put global hide_error_dialogs 1
@@ -67,8 +83,7 @@ read -r w h < <(adb shell wm size | tr -d '\r' | tail -1 | sed 's/.*: //; s/x/ /
 tap() {
   local at
   for _ in 1 2 3; do
-    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-    adb exec-out cat /sdcard/ui.xml > "$out/ui.xml" || true
+    dump
     at=$(python3 - "$out/ui.xml" "$1" <<'PY'
 import re, sys, xml.etree.ElementTree as X
 try: nodes = X.parse(sys.argv[1]).iter('node')
@@ -88,7 +103,7 @@ PY
     fi
     sleep 3
   done
-  echo "::warning::Nothing on the screen says \"$1\""
+  miss "Nothing on the screen says \"$1\""
 }
 
 # A finger that goes from one place to another in steps, each of which even a slow emulator notices.
@@ -114,16 +129,18 @@ sleep 5
 # Not the whole name, or the next tap would find the field itself.
 adb shell input text "Monac"
 shot 6 17-areas
+see "Monac\""
 tap "Monaco"
 sleep 2
 tap "All Roads"
 shot 2 18-detail
 tap "Download"
 # A small country is there within seconds.
-for _ in 1 2 3 4 5 6; do adb shell dumpsys activity services $app; done | grep "isForeground=true" | uniq | grep . || echo "::warning::Nothing keeps the download going"
+for _ in 1 2 3 4 5 6; do adb shell dumpsys activity services $app; done | grep "isForeground=true" | uniq | grep . || miss "Nothing keeps the download going"
 shot 1 19-loading
 shot 60 20-kept
 adb shell cmd connectivity airplane-mode enable
+# The search was cleared by the download, so this is the map on the phone.
 tap "Monaco"
 shot 12 21-without-connection
 adb shell cmd connectivity airplane-mode disable
@@ -138,6 +155,7 @@ sleep 5
 # A point has one answer, whatever places have such numbers in their names.
 adb shell input text "37.8080,%s-122.4177"
 shot 5 22-coordinates
+see "37.8080, -122.4177"
 tap "Marked Location"
 shot 15 23-point
 tap "Close"
@@ -146,6 +164,7 @@ tap "Search Maps"
 shot 5 3-search
 adb shell input text "Golden%sGate%sBridge"
 shot 6 4-typed
+see "Golden Gate Bridge"
 tap "San Francisco CA"
 shot 15 5-place
 drag $((w / 2)) $((h * 6 / 10)) $((w / 2)) $((h / 10))
@@ -189,3 +208,4 @@ shot 20 15-again
 
 grep "ANR in $app" "$out/log.txt" && echo "::warning::The app did not answer in time"
 if grep -A40 -E "FATAL EXCEPTION|Fatal signal" "$out/log.txt" | grep "$app"; then echo "::error::The app crashed"; exit 1; fi
+exit $missed
