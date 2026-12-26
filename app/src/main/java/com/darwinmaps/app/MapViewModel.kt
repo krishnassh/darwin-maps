@@ -9,12 +9,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.darwinmaps.app.apple.AppleMaps
 import com.darwinmaps.app.apple.network
+import com.darwinmaps.app.routing.OfflineRoutes
+import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the user is looking at, and the requests that fill it in. */
 class MapViewModel(app: Application) : AndroidViewModel(app) {
@@ -22,6 +24,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         network, Locale.getDefault().toLanguageTag(), Locale.getDefault().country.ifEmpty { "US" })
 
     val library = Library(app)
+    private val offline = OfflineRoutes(OfflineLibrary.of(app).offline)
     /** "home", "work" or "favourite" while the next place chosen is to be saved as that. */
     var saving by mutableStateOf<String?>(null)
 
@@ -50,6 +53,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val driving = library.travelMode == "driving"
             seconds = apple.time(from, to.location, library.travelMode,
                 library.avoidTolls && driving, library.avoidHighways && driving)
+                ?: offline.routes(from, to.location, library.travelMode, library.avoidHighways && driving)
+                    ?.minOfOrNull { it.seconds }
         }
     }
 
@@ -197,10 +202,25 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun fetchRoutes(from: LatLon, to: Place, mode: String) = apple.routes(
-        from, to.location, mode,
-        avoidTolls = library.avoidTolls && mode == "driving",
-        avoidHighways = library.avoidHighways && mode == "driving")
+    /** Asks over the network, and failing that finds the way over the maps kept on the phone. */
+    private suspend fun fetchRoutes(from: LatLon, to: Place, mode: String): List<Route> {
+        val driving = mode == "driving"
+        suspend fun online() = apple.routes(
+            from, to.location, mode,
+            avoidTolls = library.avoidTolls && driving,
+            avoidHighways = library.avoidHighways && driving)
+        if (!offline.covers(from, to.location)) return online()
+        val failure = try {
+            // A connection that only seems to be there must not keep anyone waiting.
+            withTimeoutOrNull(PATIENCE) { online() }?.let { return it }
+            IOException("No answer")
+        } catch (e: IOException) {
+            e
+        }
+        val found = offline.routes(from, to.location, mode, library.avoidHighways && driving) ?: throw failure
+        if (found.isEmpty()) throw MapsException("The maps on this phone don't join these places")
+        return found
+    }
 
     fun changeMode(newMode: String) {
         planning?.let { plan(it.from, it.to, newMode) }
@@ -298,5 +318,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: org.json.JSONException) {
             error = "Apple Maps sent an answer the app can't read"
         }
+    }
+
+    private companion object {
+        /** Milliseconds that directions are waited for when they can be worked out on the phone. */
+        const val PATIENCE = 9_000L
     }
 }
