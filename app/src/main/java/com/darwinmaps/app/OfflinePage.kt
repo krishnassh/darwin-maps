@@ -95,8 +95,9 @@ fun OfflinePage(
             }
         }
         item(key = "about") {
-            Note("Downloaded maps are used when there is no connection, by day and by night. Satellite pictures, " +
-                "search and new directions still need one. Large downloads are best made on Wi-Fi.")
+            Note("Downloaded maps are used when there is no connection, by day and by night, and directions are " +
+                "found on the phone, without traffic. Search and satellite pictures still need one. Large " +
+                "downloads are best made on Wi-Fi.")
         }
     }
 }
