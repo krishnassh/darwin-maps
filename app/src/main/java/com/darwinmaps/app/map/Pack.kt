@@ -117,8 +117,10 @@ class Pack(private val file: File) {
         synchronized(this) {
             known = true
             spots.fill(0)
+            count = 0
+            bytes = 0
+            file.delete()
         }
-        file.delete()
     }
 
     private companion object {
