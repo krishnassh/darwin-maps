@@ -1,0 +1,64 @@
+# The nightly app, signed with the release key. Only for code already pushed to these
+# branches: never add a pull request trigger here.
+name: Nightly
+
+on:
+  push:
+    branches: [main, offline-navigation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # No cache: nothing another run saved may get into a build that holds the key.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: "9.9.4"
+          cache-disabled: true
+
+      - run: gradle testDebugUnitTest
+
+      - name: Build signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          NIGHTLY_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::error::KEYSTORE_BASE64 and KEYSTORE_PASSWORD are needed to sign the nightly"
+            exit 1
+          fi
+          export KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          base64 -d <<< "$KEYSTORE_BASE64" > "$KEYSTORE"
+          gradle assembleNightly
+
+      - name: Show what was built
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          apk=app/build/outputs/apk/nightly/app-nightly.apk
+          "$tools/aapt2" dump badging "$apk" | grep -E "^package:|^application-label:"
+          "$tools/apksigner" verify --print-certs "$apk"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: darwin-maps-nightly
+          path: app/build/outputs/apk/nightly/app-nightly.apk
+          if-no-files-found: error
