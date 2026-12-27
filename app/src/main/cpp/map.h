@@ -15,7 +15,12 @@ struct Marker {
 };
 
 /** A line over the map: pairs of world positions, less the first one to stay precise. */
-struct Trail { double x, y; std::vector<float> points; Color color, edge; float width, edgeWidth; };
+struct Trail {
+    double x, y;
+    std::vector<float> points;
+    Color color, edge;
+    float width, edgeWidth;
+};
 
 /** The map: its tiles, and the threads that draw it and choose its names. */
 class Map {
@@ -43,6 +48,7 @@ public:
     bool ground(Key key, int width, int height, const uint8_t* pixels);
     /** The place at a point of the screen: its name, icon and position. */
     bool find(float x, float y, std::u16string& name, std::string& icon, double& wx, double& wy);
+
     VkInstance instance() const { return gpu.instance; }
 
     /** Draws one frame off the screen, once names have been placed for it. For checks only. */
@@ -58,13 +64,51 @@ private:
         Buffer pixels;
         uint64_t used = 0;
     };
-    struct Shown { TileId id; Key key; Loaded* loaded; uint32_t areas = 0, lines = 0; };
-    struct Way { Trail trail; Buffer buffer; };
+
+    struct Shown {
+        TileId id;
+        Key key;
+        Loaded* loaded;
+        uint32_t areas = 0, lines = 0;
+    };
+
+    struct Way {
+        Trail trail;
+        Buffer buffer;
+    };
 
     explicit Map(Host& host) : host(host), placer(host) {}
+
     void draws();
     void places();
+
+    /** The tiles of one frame, by kind. */
+    struct Scene {
+        std::vector<Shown> grounds, lands, roads, places, buildings;
+    };
+
+    /** One piece of a route, as the line shader takes it. */
+    struct TrailPiece {
+        float x0, y0, x1, y1;
+        uint32_t style;
+        float along;
+    };
+
     bool frame(float seconds);
+    void takeRequests();
+    void fillTrailBuffers();
+    Scene chooseTiles();
+    void placeNames(const Scene& scene);
+    bool gatherNames(float seconds);
+    bool gatherMarkers();
+    void uploadSprites();
+    bool uploadGround(const std::vector<Shown>& grounds);
+    void render(Scene& scene);
+    void drawGround(const std::vector<Shown>& grounds);
+    void drawLand(const std::vector<Shown>& lands);
+    void drawBuildings(const std::vector<Shown>& buildings);
+    void drawAreas(const Loaded& loaded, const Push& push);
+    void drawSprites();
     std::vector<Shown> ready(const std::vector<std::pair<TileId, Key>>& list, bool standIns);
     void setup();
     void paints(std::vector<Shown>& list, bool areas, bool white);
@@ -81,7 +125,7 @@ private:
 
     std::mutex lock;
     std::condition_variable wake;
-    bool quit = false, dirty = false, turned = false, swapped = false, sizeChanged = false;
+    bool quit = false, dirty = false, swapped = false, sizeChanged = false;
     VkSurfaceKHR fresh = VK_NULL_HANDLE;
     Camera camera, nextCamera;
     bool dark = false, satellite = false, nextDark = false, nextSatellite = false;
@@ -97,7 +141,7 @@ private:
     Atlas atlas;
     std::vector<Corner> corners;
     std::unordered_map<std::string, Picture> stamps;
-    uint64_t count = 0;
+    uint64_t frameNumber = 0;
     std::vector<uint64_t> asked;
     uint32_t mark = 0;
     std::vector<Source> placedFor;

@@ -13,7 +13,8 @@ void Camera::matrix(double left, double top, double side, double units, float ou
     };
     column(0, cosB * s, -sinB * s, 0);
     column(4, sinB * s, cosB * s, 0);
-    for (int i = 8; i < 12; i++) out[i] = 0;
+    for (int i = 8; i < 12; i++)
+        out[i] = 0;
     column(12, ox * cosB + oy * sinB, -ox * sinB + oy * cosB, eye);
 }
 
@@ -28,14 +29,16 @@ std::vector<TileId> Camera::tiles(int z, double least) const {
     const double corners[4][2] = {{0, up}, {double(width), up}, {double(width), double(height)}, {0, double(height)}};
     for (int i = 0; i < 4; i++) {
         unproject(corners[i][0], corners[i][1], xs[i], ys[i]);
-        xs[i] *= n; ys[i] *= n;
+        xs[i] *= n;
+        ys[i] *= n;
     }
     // Whether a unit square meets the quad: no edge of the quad may have it all outside.
     auto touches = [&](double l, double t) {
         for (int i = 0; i < 4; i++) {
             const int j = (i + 1) & 3;
             const double ex = xs[j] - xs[i], ey = ys[j] - ys[i];
-            if (std::max(0.0, -ey) + std::max(0.0, ex) + ex * (t - ys[i]) - ey * (l - xs[i]) < 0) return false;
+            if (std::max(0.0, -ey) + std::max(0.0, ex) + ex * (t - ys[i]) - ey * (l - xs[i]) < 0)
+                return false;
         }
         return true;
     };
@@ -50,7 +53,9 @@ std::vector<TileId> Camera::tiles(int z, double least) const {
                 out.push_back({z, tx - lap * across, ty, lap});
             }
     const double cx = x * n - .5, cy = y * n - .5;
-    auto away = [&](const TileId& t) { return std::hypot(t.x + double(t.lap) * across - cx, t.y - cy); };
+    auto away = [&](const TileId& t) {
+        return std::hypot(t.x + double(t.lap) * across - cx, t.y - cy);
+    };
     std::sort(out.begin(), out.end(), [&](const TileId& a, const TileId& b) { return away(a) < away(b); });
     return out;
 }

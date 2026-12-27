@@ -6,13 +6,19 @@
 /** Where a tile is: its zoom, column and row, and how many times round the world. */
 struct TileId {
     int z, x, y, lap;
+
     TileId parent(int up) const { return {z - up, x >> up, y >> up, lap}; }
+
     double size() const { return std::ldexp(1.0, -z); }
+
     double left() const { return lap + x * size(); }
+
     double top() const { return y * size(); }
 };
 
-struct Point { float x, y, scale; };
+struct Point {
+    float x, y, scale;
+};
 
 /**
  * Where the map is seen from; the same view as Camera.kt, which moves it. The world is a square
@@ -28,9 +34,12 @@ struct Camera {
     /** Works out what the other methods need. Call it once the fields are set. */
     void ready() {
         const double rad = M_PI / 180;
-        size = world(); eye = 1.5 * height;
-        cosB = std::cos(bearing * rad); sinB = std::sin(bearing * rad);
-        cosT = std::cos(tilt * rad); sinT = std::sin(tilt * rad);
+        size = world();
+        eye = 1.5 * height;
+        cosB = std::cos(bearing * rad);
+        sinB = std::sin(bearing * rad);
+        cosT = std::cos(tilt * rad);
+        sinT = std::sin(tilt * rad);
     }
 
     Point project(double wx, double wy) const {
@@ -56,7 +65,7 @@ struct Camera {
 
     bool same(const Camera& o) const {
         return x == o.x && y == o.y && zoom == o.zoom && bearing == o.bearing && tilt == o.tilt && lower == o.lower &&
-            width == o.width && height == o.height;
+               width == o.width && height == o.height;
     }
 
 private:

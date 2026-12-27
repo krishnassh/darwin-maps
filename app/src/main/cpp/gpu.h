@@ -4,13 +4,35 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-struct Buffer { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; uint8_t* data = nullptr; size_t size = 0; };
-struct Image { VkImage image = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; VkDescriptorSet set = VK_NULL_HANDLE; int width = 0, height = 0; };
+struct Buffer {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    uint8_t* data = nullptr;
+    size_t size = 0;
+};
+
+struct Image {
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    int width = 0, height = 0;
+};
 
 /** What a shader is told with each drawing. The same as in common.glsl. */
-struct Push { float matrix[16]; float scale, units; uint32_t base, pass; };
+struct Push {
+    float matrix[16];
+    float scale, units;
+    uint32_t base, pass;
+};
+
 /** How a line or area is to look in this frame. The same as in paints.glsl. */
-struct Paint { uint32_t fill, casing; float width, casingWidth; uint32_t dash0, dash1, dashes; float dashScale; };
+struct Paint {
+    uint32_t fill, casing;
+    float width, casingWidth;
+    uint32_t dash0, dash1, dashes;
+    float dashScale;
+};
 
 enum class Draw { Area, Line, Once, Trail, Picture, Sprite };
 
@@ -26,7 +48,9 @@ public:
     bool surface(VkSurfaceKHR surface);
     bool resize();
     bool offscreen(int width, int height);
+
     bool ready() const { return !targets.empty(); }
+
     int width = 0, height = 0;
 
     // Any thread:
@@ -51,7 +75,9 @@ public:
     void drawIndexed(uint32_t count);
     /** Room for this frame alone. Returns null if it is used up. */
     uint8_t* stream(size_t size, size_t align, VkDeviceSize& offset);
+
     VkBuffer streaming() const { return frames[now].stream.buffer; }
+
     void end();
     /** Throws something away once no frame uses it. */
     void drop(Buffer b);
@@ -64,6 +90,7 @@ public:
 private:
     static constexpr int FRAMES = 2;
     static constexpr size_t STREAM = 4 << 20;
+
     struct Frame {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer commands = nullptr;
@@ -75,8 +102,20 @@ private:
         std::vector<Buffer> buffers;
         std::vector<Image> images;
     };
-    struct Target { VkImage image; VkImageView view; VkFramebuffer frame; VkSemaphore done; };
 
+    struct Target {
+        VkImage image;
+        VkImageView view;
+        VkFramebuffer frame;
+        VkSemaphore done;
+    };
+
+    bool createInstance(const std::vector<const char*>& extensions);
+    bool pickDevice();
+    bool pickStencilFormat();
+    bool createDevice();
+    bool createLayouts();
+    bool createFrame(Frame& frame);
     bool format(VkFormat format);
     bool targetsFor(const std::vector<VkImage>& images);
     void dropTargets();

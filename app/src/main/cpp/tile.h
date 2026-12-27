@@ -16,7 +16,10 @@ enum Kind : uint8_t { LAND, ROAD, PLACE, BUILDING, SATELLITE };
 
 /** A tile's name in one number. */
 struct Key {
-    Kind kind; bool dark; int z, x, y;
+    Kind kind;
+    bool dark;
+    int z, x, y;
+
     uint64_t packed() const {
         return uint64_t(kind) << 46 | uint64_t(dark) << 45 | uint64_t(z) << 40 | uint64_t(x) << 20 | uint64_t(y);
     }
@@ -24,6 +27,7 @@ struct Key {
 
 /** A colour as four bytes, red lowest. */
 using Color = uint32_t;
+
 constexpr Color rgba(uint32_t rgb, uint32_t a = 255) {
     return (rgb >> 16 & 0xff) | (rgb & 0xff00) | (rgb & 0xff) << 16 | a << 24;
 }
@@ -41,7 +45,9 @@ struct Look {
 };
 
 /** How much of a building's walls shows beside its roof, in dp: more the closer it is. */
-inline float wallWidth(float zoom) { return std::clamp(1.2f * std::exp2(zoom - 16), .9f, 5.f); }
+inline float wallWidth(float zoom) {
+    return std::clamp(1.2f * std::exp2(zoom - 16), .9f, 5.f);
+}
 
 struct Style {
     std::vector<Look> looks;
@@ -49,10 +55,21 @@ struct Style {
     const Look& at(int zoom) const;
 };
 
-struct AreaCorner { int16_t x, y; uint16_t style, none; };
-struct Segment { int16_t x0, y0, x1, y1; uint32_t style; float along; };
+struct AreaCorner {
+    int16_t x, y;
+    uint16_t style, none;
+};
+
+struct Segment {
+    int16_t x0, y0, x1, y1;
+    uint32_t style;
+    float along;
+};
+
 /** Segments that share a style. */
-struct Run { uint32_t style, first, count; };
+struct Run {
+    uint32_t style, first, count;
+};
 
 /** How a name looks at one zoom. */
 struct NameLook {
@@ -85,10 +102,15 @@ struct Name {
     mutable std::shared_ptr<Painted> painted;
 };
 
-struct Shield { std::string icon; float x, y; };
+struct Shield {
+    std::string icon;
+    float x, y;
+};
 
 /** The middle of a block of a one-way street, the way to go, and how long the block is. */
-struct OneWay { float x, y, dx, dy, length; };
+struct OneWay {
+    float x, y, dx, dy, length;
+};
 
 /** A tile's shapes, before they are handed to the graphics chip. */
 struct Shapes {

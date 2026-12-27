@@ -13,10 +13,16 @@ struct Sprite {
     float cx = 0, cy = 0, across = 0;
     bool square = false;
 };
+
 using Picture = std::shared_ptr<Sprite>;
 
 /** How writing is to look, in pixels. */
-struct Pen { float size, spacing, halo; int face; Color color, haloColor; };
+struct Pen {
+    float size, spacing, halo;
+    int face;
+    Color color, haloColor;
+};
+
 constexpr int BOLD = 1, ITALIC = 2, NARROW = 4;
 
 /** What the system does for the map. Writing is done by Android, so that every script is shaped correctly. */
@@ -45,7 +51,11 @@ struct Painted {
 enum class Side : uint8_t { Center, Right, Left, Below, Above, RightUp, RightDown, LeftUp, LeftDown, Hidden };
 
 /** A tile that is on the screen. */
-struct Source { std::shared_ptr<const Tile> tile; TileId id; Kind kind; };
+struct Source {
+    std::shared_ptr<const Tile> tile;
+    TileId id;
+    Kind kind;
+};
 
 /** A name or sign with a place on the screen. Never changes once made. */
 struct Item {
@@ -67,10 +77,15 @@ struct Item {
 class Placer {
 public:
     explicit Placer(Host& host) : host(host) {}
+
     std::vector<Item> place(const std::vector<Source>& sources, const Camera& camera, bool dark);
+
 private:
     struct Grid;
     struct Candidate;
+    std::vector<Candidate> candidates(const std::vector<Source>& sources, const Camera& camera) const;
+    void addSpecks(const std::vector<Candidate>& all, const Camera& camera, bool dark,
+                   const std::unordered_map<uint64_t, Side>& named, Grid& grid, std::vector<Item>& out);
     bool beside(const Candidate&, Item&, const Camera&, Grid&, bool dark);
     bool along(const Candidate&, Item&, const Camera&, Grid&);
     bool shield(const Candidate&, Item&, const Camera&, Grid&, bool dark);
@@ -90,7 +105,9 @@ private:
 };
 
 /** Corners of sprites on their way to the chip. */
-struct Corner { float x, y, u, v, alpha; };
+struct Corner {
+    float x, y, u, v, alpha;
+};
 
 /** Packs sprites into one texture, so that they are drawn all at once. */
 struct Atlas {
@@ -100,7 +117,13 @@ struct Atlas {
     std::vector<Picture> fresh;
     /** Makes sure that a sprite has a place, and its pixels are on their way. */
     void add(const Picture& sprite);
-    void clear() { age++; x = y = row = 0; fresh.clear(); }
+
+    void clear() {
+        age++;
+        x = y = row = 0;
+        fresh.clear();
+    }
+
 private:
     int x = 0, y = 0, row = 0;
 };
@@ -109,14 +132,23 @@ private:
 class Names {
 public:
     void show(std::vector<Item> items);
+
     void clear() { shown.clear(); }
+
     /** Returns whether anything is still fading. */
     bool draw(const Camera&, float seconds, Atlas&, std::vector<Corner>& out);
     /** The place at a point of the screen, or null. */
     const Item* at(float x, float y, const Camera&) const;
-    static void quad(const Sprite&, float x, float y, float w, float h, float alpha, std::vector<Corner>& out, float degrees = 0);
+    static void quad(const Sprite&, float x, float y, float w, float h, float alpha, std::vector<Corner>& out,
+                     float degrees = 0);
+
 private:
-    struct Shown { Item item; float alpha = 0; bool wanted = true; };
+    struct Shown {
+        Item item;
+        float alpha = 0;
+        bool wanted = true;
+    };
+
     void ribbon(const Shown&, const Camera&, std::vector<Corner>& out);
     std::unordered_map<uint64_t, Shown> shown;
 };

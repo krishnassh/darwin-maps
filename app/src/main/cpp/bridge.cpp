@@ -21,9 +21,14 @@ JNIEnv* env() {
 /** Lets go of everything Java made for a call, which a thread of our own would keep for ever. */
 struct Locals {
     JNIEnv* e;
+
     explicit Locals(JNIEnv* e) : e(e) { e->PushLocalFrame(16); }
+
     ~Locals() {
-        if (e->ExceptionCheck()) { e->ExceptionDescribe(); e->ExceptionClear(); }
+        if (e->ExceptionCheck()) {
+            e->ExceptionDescribe();
+            e->ExceptionClear();
+        }
         e->PopLocalFrame(nullptr);
     }
 };
@@ -31,10 +36,14 @@ struct Locals {
 std::string text(JNIEnv* e, jstring s) {
     const char* c = e->GetStringUTFChars(s, nullptr);
     std::string out = c ? c : "";
-    if (c) e->ReleaseStringUTFChars(s, c);
+    if (c)
+        e->ReleaseStringUTFChars(s, c);
     return out;
 }
-jstring text(JNIEnv* e, const std::u16string& s) { return e->NewString(reinterpret_cast<const jchar*>(s.data()), jsize(s.size())); }
+
+jstring text(JNIEnv* e, const std::u16string& s) {
+    return e->NewString(reinterpret_cast<const jchar*>(s.data()), jsize(s.size()));
+}
 
 /** Calls the methods of NativeMap.kt. */
 struct JavaHost : Host {
@@ -54,17 +63,21 @@ struct JavaHost : Host {
         height = e->GetFieldID(p, "height", "I");
         pixels = e->GetFieldID(p, "pixels", "Ljava/nio/ByteBuffer;");
     }
+
     ~JavaHost() override { env()->DeleteGlobalRef(self); }
 
     Picture take(JNIEnv* e, jobject o) {
-        if (e->ExceptionCheck() || !o) return nullptr;
+        if (e->ExceptionCheck() || !o)
+            return nullptr;
         auto s = std::make_shared<Sprite>();
         const int w = e->GetIntField(o, width), h = e->GetIntField(o, height);
         const jobject b = e->GetObjectField(o, pixels);
         const auto* data = static_cast<const uint8_t*>(e->GetDirectBufferAddress(b));
         const size_t size = size_t(std::max(w, 0)) * std::max(h, 0) * 4;
-        if (!size || !data || size_t(e->GetDirectBufferCapacity(b)) < size) return s;
-        s->width = w; s->height = h;
+        if (!size || !data || size_t(e->GetDirectBufferCapacity(b)) < size)
+            return s;
+        s->width = w;
+        s->height = h;
         s->pixels.assign(data, data + size);
         return s;
     }
@@ -74,38 +87,52 @@ struct JavaHost : Host {
         Locals l(e);
         return e->CallFloatMethod(self, measures, text(e, s), pen.size, pen.spacing, pen.face);
     }
+
     Picture paint(const std::u16string& s, const Pen& pen, int align) override {
         JNIEnv* e = env();
         Locals l(e);
-        return take(e, e->CallObjectMethod(self, paints, text(e, s), pen.size, pen.spacing, pen.halo, pen.face, jint(pen.color), jint(pen.haloColor), align));
+        return take(e, e->CallObjectMethod(self, paints, text(e, s), pen.size, pen.spacing, pen.halo, pen.face,
+                                           jint(pen.color), jint(pen.haloColor), align));
     }
+
     std::unordered_map<std::string, Picture> held[2];
+
     Picture picture(const std::string& name, bool dark) override {
         auto& kept = held[dark];
-        if (const auto found = kept.find(name); found != kept.end()) return found->second;
+        if (const auto found = kept.find(name); found != kept.end())
+            return found->second;
         JNIEnv* e = env();
         Locals l(e);
         auto p = take(e, e->CallObjectMethod(self, pictures, e->NewStringUTF(name.c_str()), jboolean(dark)));
         // They come from the disk again if they are needed later.
-        if (kept.size() > 400) kept.clear();
-        if (p) kept[name] = p;
+        if (kept.size() > 400)
+            kept.clear();
+        if (p)
+            kept[name] = p;
         return p;
     }
+
     Picture marker(const std::string& name) override {
         JNIEnv* e = env();
         Locals l(e);
         return take(e, e->CallObjectMethod(self, markers, e->NewStringUTF(name.c_str())));
     }
+
     void want(const std::vector<uint64_t>& keys) override {
         JNIEnv* e = env();
         Locals l(e);
         const jlongArray a = e->NewLongArray(jsize(keys.size()));
-        if (!a) return;
+        if (!a)
+            return;
         e->SetLongArrayRegion(a, 0, jsize(keys.size()), reinterpret_cast<const jlong*>(keys.data()));
         e->CallVoidMethod(self, wants, a);
     }
+
     void enter(bool in) override {
-        if (!in) { vm->DetachCurrentThread(); return; }
+        if (!in) {
+            vm->DetachCurrentThread();
+            return;
+        }
 #ifdef __ANDROID__
         JNIEnv* e;
         vm->AttachCurrentThread(&e, nullptr);
@@ -116,16 +143,27 @@ struct JavaHost : Host {
     }
 };
 
-struct Handle { std::unique_ptr<JavaHost> host; std::unique_ptr<Map> map; };
-Map& map(jlong h) { return *reinterpret_cast<Handle*>(h)->map; }
+struct Handle {
+    std::unique_ptr<JavaHost> host;
+    std::unique_ptr<Map> map;
+};
 
-Key unpack(jlong k) { return {Kind(k >> 46 & 7), bool(k >> 45 & 1), int(k >> 40 & 31), int(k >> 20 & 0xfffff), int(k & 0xfffff)}; }
+Map& map(jlong h) {
+    return *reinterpret_cast<Handle*>(h)->map;
+}
 
-}  // namespace
+Key unpack(jlong k) {
+    return {Kind(k >> 46 & 7), bool(k >> 45 & 1), int(k >> 40 & 31), int(k >> 20 & 0xfffff), int(k & 0xfffff)};
+}
+
+} // namespace
 
 extern "C" {
 
-JNIEXPORT jint JNI_OnLoad(JavaVM* v, void*) { vm = v; return JNI_VERSION_1_6; }
+JNIEXPORT jint JNI_OnLoad(JavaVM* v, void*) {
+    vm = v;
+    return JNI_VERSION_1_6;
+}
 
 #define NATIVE(type, name) JNIEXPORT type JNICALL Java_com_darwinmaps_app_map_NativeMap_##name
 
@@ -139,7 +177,8 @@ NATIVE(jlong, create)(JNIEnv* e, jobject self) {
     h->host = std::make_unique<JavaHost>(e, self);
     std::string why;
     h->map = Map::make(*h->host, extensions, why);
-    if (h->map) return reinterpret_cast<jlong>(h.release());
+    if (h->map)
+        return reinterpret_cast<jlong>(h.release());
     e->ThrowNew(e->FindClass("java/lang/IllegalStateException"), why.c_str());
     return 0;
 }
@@ -155,27 +194,43 @@ NATIVE(void, surface)(JNIEnv* e, jobject, jlong h, jobject surface) {
 #ifdef __ANDROID__
     if (ANativeWindow* window = surface ? ANativeWindow_fromSurface(e, surface) : nullptr) {
         VkAndroidSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, nullptr, 0, window};
-        if (vkCreateAndroidSurfaceKHR(map(h).instance(), &info, nullptr, &out) < 0) out = VK_NULL_HANDLE;
+        if (vkCreateAndroidSurfaceKHR(map(h).instance(), &info, nullptr, &out) < 0)
+            out = VK_NULL_HANDLE;
         ANativeWindow_release(window); // The surface holds on to it.
     }
 #else
-    (void)e; (void)surface;
+    (void)e;
+    (void)surface;
 #endif
     map(h).surface(out);
 }
 
-NATIVE(void, resized)(JNIEnv*, jobject, jlong h) { map(h).resized(); }
-NATIVE(void, refresh)(JNIEnv*, jobject, jlong h) { map(h).refresh(); }
+NATIVE(void, resized)(JNIEnv*, jobject, jlong h) {
+    map(h).resized();
+}
 
-NATIVE(void, look)(JNIEnv*, jobject, jlong h, jdouble x, jdouble y, jdouble zoom, jdouble bearing, jdouble tilt, jdouble lower,
-        jint width, jint height, jfloat density) {
+NATIVE(void, refresh)(JNIEnv*, jobject, jlong h) {
+    map(h).refresh();
+}
+
+NATIVE(void, look)(JNIEnv*, jobject, jlong h, jdouble x, jdouble y, jdouble zoom, jdouble bearing, jdouble tilt,
+                   jdouble lower, jint width, jint height, jfloat density) {
     Camera c;
-    c.x = x; c.y = y; c.zoom = zoom; c.bearing = bearing; c.tilt = tilt; c.lower = lower;
-    c.width = width; c.height = height; c.density = density;
+    c.x = x;
+    c.y = y;
+    c.zoom = zoom;
+    c.bearing = bearing;
+    c.tilt = tilt;
+    c.lower = lower;
+    c.width = width;
+    c.height = height;
+    c.density = density;
     map(h).look(c);
 }
 
-NATIVE(void, style)(JNIEnv*, jobject, jlong h, jboolean dark, jboolean satellite) { map(h).style(dark, satellite); }
+NATIVE(void, style)(JNIEnv*, jobject, jlong h, jboolean dark, jboolean satellite) {
+    map(h).style(dark, satellite);
+}
 
 /** Three numbers for each marker: x, y and the bearing, which is not a number if it stays upright. */
 NATIVE(void, markers)(JNIEnv* e, jobject, jlong h, jobjectArray names, jdoubleArray numbers, jbooleanArray feet) {
@@ -205,11 +260,14 @@ NATIVE(void, trails)(JNIEnv* e, jobject, jlong h, jobjectArray points, jdoubleAr
     for (jsize i = 0; i < n; i++) {
         const auto a = static_cast<jfloatArray>(e->GetObjectArrayElement(points, i));
         Trail& t = out[i];
-        t.x = o[2 * i]; t.y = o[2 * i + 1];
+        t.x = o[2 * i];
+        t.y = o[2 * i + 1];
         t.points.resize(e->GetArrayLength(a));
         e->GetFloatArrayRegion(a, 0, jsize(t.points.size()), t.points.data());
-        t.color = Color(l[4 * i]); t.edge = Color(l[4 * i + 1]);
-        memcpy(&t.width, &l[4 * i + 2], 4); memcpy(&t.edgeWidth, &l[4 * i + 3], 4);
+        t.color = Color(l[4 * i]);
+        t.edge = Color(l[4 * i + 1]);
+        memcpy(&t.width, &l[4 * i + 2], 4);
+        memcpy(&t.edgeWidth, &l[4 * i + 3], 4);
         e->DeleteLocalRef(a);
     }
     map(h).trails(std::move(out));
@@ -222,8 +280,10 @@ NATIVE(jboolean, tile)(JNIEnv* e, jobject, jlong h, jlong key, jbyteArray data) 
 }
 
 NATIVE(jboolean, ground)(JNIEnv* e, jobject, jlong h, jlong key, jint width, jint height, jobject pixels) {
-    if (width > 0 && e->GetDirectBufferCapacity(pixels) < jlong(width) * height * 4) return false;
-    return map(h).ground(unpack(key), width, height, width > 0 ? static_cast<uint8_t*>(e->GetDirectBufferAddress(pixels)) : nullptr);
+    if (width > 0 && e->GetDirectBufferCapacity(pixels) < jlong(width) * height * 4)
+        return false;
+    return map(h).ground(unpack(key), width, height,
+                         width > 0 ? static_cast<uint8_t*>(e->GetDirectBufferAddress(pixels)) : nullptr);
 }
 
 /** The name and icon of the place at a point, or null; its position goes to [at]. */
@@ -231,7 +291,8 @@ NATIVE(jobjectArray, find)(JNIEnv* e, jobject, jlong h, jfloat x, jfloat y, jdou
     std::u16string name;
     std::string icon;
     double w[2];
-    if (!map(h).find(x, y, name, icon, w[0], w[1])) return nullptr;
+    if (!map(h).find(x, y, name, icon, w[0], w[1]))
+        return nullptr;
     e->SetDoubleArrayRegion(at, 0, 2, w);
     const jobjectArray out = e->NewObjectArray(2, e->FindClass("java/lang/String"), nullptr);
     e->SetObjectArrayElement(out, 0, text(e, name));
@@ -239,15 +300,21 @@ NATIVE(jobjectArray, find)(JNIEnv* e, jobject, jlong h, jfloat x, jfloat y, jdou
     return out;
 }
 
-JNIEXPORT jobjectArray JNICALL Java_com_darwinmaps_app_map_TileNames_pictures(JNIEnv* e, jobject, jint kind, jbyteArray data) {
+JNIEXPORT jobjectArray JNICALL Java_com_darwinmaps_app_map_TileNames_pictures(JNIEnv* e, jobject, jint kind,
+                                                                              jbyteArray data) {
     std::vector<uint8_t> bytes(e->GetArrayLength(data));
     e->GetByteArrayRegion(data, 0, jsize(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
     Shapes shapes;
     const auto tile = decode(bytes.data(), bytes.size(), Key{Kind(kind), false, 14, 0, 0}, shapes);
-    if (!tile) return nullptr;
+    if (!tile)
+        return nullptr;
     std::set<std::string> found;
-    for (const Name& n : tile->names) for (const NameLook& l : n.looks) if (!l.icon.empty()) found.insert("poi/17/" + l.icon);
-    for (const Shield& s : tile->shields) found.insert(s.icon);
+    for (const Name& n : tile->names)
+        for (const NameLook& l : n.looks)
+            if (!l.icon.empty())
+                found.insert("poi/17/" + l.icon);
+    for (const Shield& s : tile->shields)
+        found.insert(s.icon);
     const jobjectArray out = e->NewObjectArray(jsize(found.size()), e->FindClass("java/lang/String"), nullptr);
     jsize i = 0;
     for (const auto& name : found) {
@@ -261,11 +328,11 @@ JNIEXPORT jobjectArray JNICALL Java_com_darwinmaps_app_map_TileNames_pictures(JN
 #ifndef __ANDROID__
 NATIVE(jbyteArray, snapshot)(JNIEnv* e, jobject, jlong h, jint width, jint height) {
     const auto* p = map(h).snapshot(width, height);
-    if (!p) return nullptr;
+    if (!p)
+        return nullptr;
     const jbyteArray out = e->NewByteArray(width * height * 4);
     e->SetByteArrayRegion(out, 0, width * height * 4, reinterpret_cast<const jbyte*>(p));
     return out;
 }
 #endif
-
 }
