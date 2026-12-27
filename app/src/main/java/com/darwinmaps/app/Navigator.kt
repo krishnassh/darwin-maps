@@ -149,7 +149,7 @@ private fun roundTo(value: Double, step: Int) = (value / step).roundToInt() * st
 
 fun formatDuration(seconds: Int): String {
     val minutes = ((seconds + 30) / 60).coerceAtLeast(1)
-    return if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
+    return if (minutes < 60) "$minutes min" else "${minutes / 60} hr" + if (minutes % 60 > 0) " ${minutes % 60} min" else ""
 }
 
 /** Whether distances are shown in miles. */

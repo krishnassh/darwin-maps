@@ -5,7 +5,6 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
-import org.json.JSONObject
 
 /** A point on a route, with its distance from the start. */
 data class RoutePoint(val lat: Double, val lng: Double, val offset: Double)
@@ -20,6 +19,8 @@ data class Route(
     val note: String,
     val points: List<RoutePoint>,
     val steps: List<Step>,
+    /** How far along it each stop on the way is, in order. */
+    val stops: List<Double> = emptyList(),
 ) {
     /** The point [offset] metres along. */
     fun pointAt(offset: Double): LatLon {
@@ -49,6 +50,39 @@ data class Route(
     }
 }
 
+/**
+ * One route out of several, each of which starts where the one before ends, at the stop named
+ * in [stops]. So that every way of finding a route can also go by way of somewhere.
+ */
+fun joined(legs: List<Route>, stops: List<String>): Route {
+    val points = ArrayList<RoutePoint>()
+    val steps = ArrayList<Step>()
+    val reached = ArrayList<Double>()
+    legs.forEachIndexed { i, leg ->
+        val last = points.lastOrNull()
+        val first = leg.points.first()
+        val gap = if (last == null) 0.0 else distanceOnEarth(last.lat, last.lng, first.lat, first.lng)
+        val base = (last?.offset ?: 0.0) + gap
+        for (point in leg.points) {
+            if (point === first && last != null && gap < 0.5) continue
+            points += point.copy(offset = base + point.offset)
+        }
+        val moves = leg.steps.map { it.copy(offset = base + it.offset) }
+        val stop = stops.getOrNull(i)
+        if (i == legs.lastIndex || stop == null) {
+            steps += moves
+        } else {
+            val end = points.last().offset
+            steps += moves.filter { it.type != "ARRIVE" }
+            steps += Step(end, "Arrive at $stop", "ARRIVE")
+            reached += end
+        }
+    }
+    return Route(
+        legs.first().name, legs.sumOf { it.meters }, legs.sumOf { it.seconds },
+        legs.map { it.note }.filter { it.isNotEmpty() }.distinct().joinToString(" · "), points, steps, reached)
+}
+
 /** East and north offset in metres; accurate enough over one road segment. */
 fun metres(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Pair<Double, Double> =
     (lng2 - lng1) * 111_320 * cos(Math.toRadians(lat1)) to (lat2 - lat1) * 110_540
@@ -60,40 +94,4 @@ fun distanceOnEarth(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Dou
     val h = sin(dLat / 2) * sin(dLat / 2) +
         cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
     return 2 * 6_371_000 * asin(sqrt(h))
-}
-
-/** Reads the answer to /v1/route, described in server/API.md. */
-object RouteParser {
-    /** Throws if this isn't a route answer at all. Routes too short to follow are dropped. */
-    fun parse(json: String): List<Route> =
-        JSONObject(json).getJSONArray("routes").objects().mapNotNull(::route)
-
-    private fun route(json: JSONObject): Route? {
-        val geometry = json.optJSONArray("geometry") ?: return null
-        val points = ArrayList<RoutePoint>(geometry.length())
-        var offset = 0.0
-        for (i in 0 until geometry.length()) {
-            val pair = geometry.getJSONArray(i)
-            val lng = pair.getDouble(0)
-            val lat = pair.getDouble(1)
-            points.lastOrNull()?.let { offset += distanceOnEarth(it.lat, it.lng, lat, lng) }
-            points += RoutePoint(lat, lng, offset)
-        }
-        if (points.size < 2) return null
-
-        val steps = json.optJSONArray("steps").objects().mapNotNull {
-            val text = it.optString("instruction")
-            if (text.isBlank()) return@mapNotNull null
-            val at = it.optInt("at").coerceIn(0, points.lastIndex)
-            Step(points[at].offset, text, it.optString("type"))
-        }
-        return Route(
-            name = json.optString("name"),
-            meters = json.optDouble("distance", offset),
-            seconds = json.optInt("duration"),
-            note = json.optString("note"),
-            points = points,
-            steps = steps.sortedBy { it.offset },
-        )
-    }
 }

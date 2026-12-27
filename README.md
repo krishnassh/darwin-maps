@@ -2,15 +2,36 @@
 
 ### Darwin Maps
 
-An unofficial client of Apple Maps for Android, works by scraping [maps.apple.com](https://maps.apple.com) using [darwin-maps-server](https://github.com/krishnassh/darwin-maps-server) and uses [maplibre](https://maplibre.org/) to draw it on screen.
+An unofficial client of Apple Maps for Android, works by scraping [maps.apple.com](https://maps.apple.com) straight from the phone and draws it on screen with its own Vulkan renderer. Downloaded maps work offline, with turn-by-turn navigation.
 
 it does not require any kind of api key from apple.
 
+### Screenshots
+
 <p>
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.jpg" width="23%" alt="Street map of San Francisco">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" width="23%" alt="Satellite view of Point Lobos">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.jpg" width="23%" alt="Street map of Cape Town">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" width="23%" alt="Map of the Americas">
+  <img src="docs/screenshots/light/01-home.jpg" width="23%" alt="Home, light">
+  <img src="docs/screenshots/light/04-place.jpg" width="23%" alt="Place, light">
+  <img src="docs/screenshots/light/06-directions.jpg" width="23%" alt="Directions, light">
+  <img src="docs/screenshots/light/07-navigation.jpg" width="23%" alt="Navigation, light">
+</p>
+<p>
+  <img src="docs/screenshots/light/08-navigation-sheet.jpg" width="23%" alt="Navigation sheet, light">
+  <img src="docs/screenshots/light/11-buildings-3d.jpg" width="23%" alt="Buildings 3d, light">
+  <img src="docs/screenshots/light/12-map-modes.jpg" width="23%" alt="Map modes, light">
+  <img src="docs/screenshots/light/15-look-around.jpg" width="23%" alt="Look around, light">
+</p>
+
+<p>
+  <img src="docs/screenshots/dark/01-home.jpg" width="23%" alt="Home, dark">
+  <img src="docs/screenshots/dark/04-place.jpg" width="23%" alt="Place, dark">
+  <img src="docs/screenshots/dark/06-directions.jpg" width="23%" alt="Directions, dark">
+  <img src="docs/screenshots/dark/07-navigation.jpg" width="23%" alt="Navigation, dark">
+</p>
+<p>
+  <img src="docs/screenshots/dark/08-navigation-sheet.jpg" width="23%" alt="Navigation sheet, dark">
+  <img src="docs/screenshots/dark/09-navigation-turns.jpg" width="23%" alt="Navigation turns, dark">
+  <img src="docs/screenshots/dark/12-map-modes.jpg" width="23%" alt="Map modes, dark">
+  <img src="docs/screenshots/dark/14-satellite.jpg" width="23%" alt="Satellite, dark">
 </p>
 
 Darwin Maps isn't affiliated with, endorsed by or sponsored by Apple in any way. Apple and Apple Maps are trademarks of Apple Inc.

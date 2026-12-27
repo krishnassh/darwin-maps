@@ -1,2 +1,4 @@
 HSPLcom/darwinmaps/app/**->**(**)**
 Lcom/darwinmaps/app/**;
+HSPLcom/kyant/**->**(**)**
+Lcom/kyant/**;
