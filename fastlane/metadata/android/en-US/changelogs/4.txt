@@ -1,0 +1,7 @@
+A faster map with its own renderer and a new look, closer to Apple Maps.
+
+• Offline maps with directions and turn-by-turn navigation
+• 3D buildings, satellite view and Look Around
+• Richer place cards
+• Rename saved places, add notes and your own photos
+• Much smaller download
