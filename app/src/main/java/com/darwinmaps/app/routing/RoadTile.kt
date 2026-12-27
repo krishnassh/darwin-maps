@@ -8,6 +8,9 @@ import kotlin.math.hypot
 /** Across a tile, as the renderer has it: see EXTENT in tile.h. */
 const val EXTENT = 8192
 
+/** The layer of a style that most roads are on. */
+const val GROUND = 5
+
 /** What kind of way a stretch of road is, as far as the way Apple draws it says. */
 enum class RoadClass {
     /** Ways for people on foot, such as steps and passages. */
@@ -40,6 +43,8 @@ class Piece(
     /** Travelled only from the first end to the second. */
     val oneWay: Boolean,
     var name: String = "",
+    /** The layer it is drawn on: roads on different ones, as in a tunnel, pass each other by. */
+    val level: Int = GROUND,
 )
 
 /**
@@ -111,6 +116,8 @@ object RoadTile {
                 require(count >= 0 && count <= b.limit() / 4)
                 val from = list.start(0) + 4 * road.long(1).toInt()
                 val oneWay = road.byte(7) == 1
+                // The minor ways, on the layer below, do meet the roads.
+                val level = style.byte(2).let { if (it == 4) GROUND else it }
                 var lastX = 0
                 var lastY = 0
                 var jumped = false
@@ -121,7 +128,7 @@ object RoadTile {
                     // As the renderer has it, what is between two flagged points is not there.
                     val jump = raw < 0
                     if (i > 0 && (x != lastX || y != lastY) && !(jump && jumped))
-                        out += Piece(lastX, lastY, x, y, kind, oneWay)
+                        out += Piece(lastX, lastY, x, y, kind, oneWay, level = level)
                     lastX = x
                     lastY = y
                     jumped = jump
@@ -137,8 +144,8 @@ object RoadTile {
             val grid = HashMap<Int, MutableList<Piece>>()
             fun cell(x: Int, y: Int) = (x shr CELL) * 1000 + (y shr CELL)
             for (p in pieces) {
-                for (cx in (minOf(p.x0, p.x1) - NEAR shr CELL)..(maxOf(p.x0, p.x1) + NEAR shr CELL)) {
-                    for (cy in (minOf(p.y0, p.y1) - NEAR shr CELL)..(maxOf(p.y0, p.y1) + NEAR shr CELL)) {
+                for (cx in (minOf(p.x0, p.x1) - NEAR_ROAD shr CELL)..(maxOf(p.x0, p.x1) + NEAR_ROAD shr CELL)) {
+                    for (cy in (minOf(p.y0, p.y1) - NEAR_ROAD shr CELL)..(maxOf(p.y0, p.y1) + NEAR_ROAD shr CELL)) {
                         grid.getOrPut(cx * 1000 + cy) { ArrayList() } += p
                     }
                 }
@@ -158,17 +165,22 @@ object RoadTile {
                         fun slope(v: (Int) -> Float) = u * u * (v(1) - v(0)) + 2 * u * s * (v(2) - v(1)) + s * s * (v(3) - v(2))
                         val px = along(::x)
                         val py = along(::y)
-                        nearest(grid[cell(px.toInt(), py.toInt())], px, py, slope(::x), slope(::y))?.name = text
+                        // A street's name often lies along its pavement, so the road beside that is
+                        // looked for apart from it, and further off.
+                        val among = grid[cell(px.toInt(), py.toInt())].orEmpty()
+                        val (paths, roads) = among.partition { it.kind == RoadClass.Path }
+                        nearest(roads, NEAR_ROAD, px, py, slope(::x), slope(::y))?.name = text
+                        nearest(paths, NEAR, px, py, slope(::x), slope(::y))?.name = text
                     }
                 }
             }
             spread(pieces)
         }
 
-        private fun nearest(among: List<Piece>?, x: Float, y: Float, tx: Float, ty: Float): Piece? {
+        private fun nearest(among: List<Piece>, within: Int, x: Float, y: Float, tx: Float, ty: Float): Piece? {
             var best: Piece? = null
-            var least = NEAR.toFloat()
-            for (p in among.orEmpty()) {
+            var least = within.toFloat()
+            for (p in among) {
                 val dx = (p.x1 - p.x0).toFloat()
                 val dy = (p.y1 - p.y0).toFloat()
                 val along = (((x - p.x0) * dx + (y - p.y0) * dy) / (dx * dx + dy * dy)).coerceIn(0f, 1f)
@@ -224,8 +236,9 @@ object RoadTile {
 
     /** The side of the cells that pieces are sorted into, as a power of two. */
     private const val CELL = 9
-    /** How far a name can be from its road, in the units of a tile. */
+    /** How far a name can be from its path, and from its road, in the units of a tile. */
     private const val NEAR = 60
+    private const val NEAR_ROAD = 100
     /** The cosine of the most that two directions of one road differ. */
     private const val ALIGNED = 0.9f
 }

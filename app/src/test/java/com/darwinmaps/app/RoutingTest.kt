@@ -53,6 +53,31 @@ class RoutingTest {
     }
 
     @Test
+    fun turnsWhereRoadsHaveNoPointInCommon() {
+        // As in Manhattan: a street crosses one avenue, and another ends on it, between its points.
+        val avenue = road(3000 to 6000, 3000 to 2000, name = "Long Ave", oneWay = true)
+        val crossing = road(2000 to 5000, 4000 to 5000, name = "Crossing St", oneWay = true)
+        val ending = road(3000 to 3000, 5000 to 3000, name = "Ending St")
+        val path = find(graph(crossing, avenue, ending), at(2200, 5000), at(4500, 3000))!!
+        val route = Directions.route(path, Travel.Driving, "")!!
+        assertEquals(listOf("Head east on Crossing St", "Turn left onto Long Ave", "Turn right onto Ending St",
+            "Arrive at your destination"), route.steps.map { it.instruction })
+    }
+
+    @Test
+    fun doesNotTurnOffABridge() {
+        val motorway = road(1000 to 4000, 5000 to 4000, kind = RoadClass.Motorway)
+        val over = road(3000 to 5000, 3000 to 3000)
+        assertNull(find(graph(motorway, over), at(1500, 4000), at(3000, 3200)))
+        // Nor out of a tunnel into the street above it.
+        val tunnel = listOf(Piece(1000, 4000, 5000, 4000, RoadClass.Street, false, level = 2))
+        assertNull(find(graph(tunnel, over), at(1500, 4000), at(3000, 3200)))
+        // A ramp that ends on a motorway does lead onto it.
+        val ramp = road(3000 to 5000, 3000 to 4000)
+        assertNotNull(find(graph(motorway, ramp), at(3000, 4800), at(4500, 4000)))
+    }
+
+    @Test
     fun goesRoundAOneWayStreetInACarButNotOnFoot() {
         val east = road(1000 to 5000, 3000 to 5000, oneWay = true)
         val around = road(3000 to 5000, 3000 to 3000, 1000 to 3000, 1000 to 5000)

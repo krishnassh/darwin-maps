@@ -36,7 +36,7 @@ class RoadGraph(val zoom: Int, private val tile: (x: Int, y: Int) -> List<Piece>
         if (ty !in 0 until tiles || !read.add(key(tx, ty))) return
         val pieces = tile(Math.floorMod(tx, tiles), ty) ?: return
         val edges = byTile.getOrPut(key(tx, ty)) { ArrayList(pieces.size) }
-        for (p in pieces) {
+        for (p in joined(pieces)) {
             val from = node(tx, ty, p.x0, p.y0)
             val to = node(tx, ty, p.x1, p.y1)
             if (from === to) continue
