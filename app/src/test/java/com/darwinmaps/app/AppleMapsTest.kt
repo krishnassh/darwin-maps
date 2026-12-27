@@ -70,7 +70,8 @@ class AppleMapsTest {
     fun readsThePageAboutAPlace() {
         val place = AppleMaps.placePage(page, "11", imperial = true)!!
         assertEquals("City · Florida, US", place.category)
-        assertEquals(listOf("80%", "399,700", "48 ft"), place.facts.map { it.value })
+        assertEquals(listOf("399,700", "48 ft"), place.facts.map { it.value })
+        assertEquals(Rating("", 12, "4.0 / 5"), place.ratings.single())
         assertEquals("27.94790° N, 82.45734° W", place.coordinates)
         assertEquals(3, place.location.size)
         assertEquals("Tampa is a city.", place.about)
@@ -79,6 +80,85 @@ class AppleMapsTest {
             "https://maps.apple.com/guides?curated=15&_provider=9902"), place.guides.single())
         assertNull(AppleMaps.placePage(page, "12", imperial = true))
         assertThrows(MapsException::class.java) { AppleMaps.placePage("<html></html>", "11", true) }
+    }
+
+    private fun pageWith(components: String) = """<script id="shell-props" type="application/json">
+        {"initialState":{"placeCache":{"7":{"component":[{"value":[{"entity":{"name":[{"stringValue":"Office"}]}}]},
+        $components]}}}}</script>"""
+
+    @Test
+    fun namesEachRating() {
+        val place = AppleMaps.placePage(pageWith("""{"value":[
+            {"rating":{"ratingType":"APPLE_RATING","score":67,"maxScore":100,"numRatingsUsedForScore":3}},
+            {"rating":{"ratingType":"APPLE_RATING","score":33,"maxScore":100,"numRatingsUsedForScore":3,
+              "appleRatingCategory":[{"locale":"en","stringValue":"Customer Service"}]}}]},
+          {"attribution":{"displayName":"Tripadvisor"},"value":[
+            {"rating":{"ratingType":"USER_RATING","score":4.4,"maxScore":5,"numRatingsUsedForScore":505}},
+            {"rating":{"ratingType":"PRICE_RANGE","score":3,"maxScore":4,"currencySymbol":"$"}}]}"""), "7", false)!!
+        assertEquals(listOf(Rating("", 3, "67%"), Rating("Customer Service", 3, "33%"),
+            Rating("Tripadvisor", 505, "4.4 / 5")), place.ratings)
+        assertEquals(listOf(Fact("Price", "$$$")), place.facts)
+    }
+
+    @Test
+    fun readsWhatElseIsOnThePage() {
+        val place = AppleMaps.placePage(pageWith("""
+          {"value":[{"templatePlace":{"templateData":[
+            {"mapsId":{"shardedId":{"muid":"8"}},"title":[{"stringValue":"Axis Bank"}],
+              "footer":{"categoryData":{"categoryName":[{"stringValue":"Bank"}]}}},
+            {"title":[{"stringValue":"Without an ID"}]}]}}]},
+          {"value":[{"relatedPlace":{"type":"RELATED_PLACE_AT_POI"}}]},
+          {"value":[{"amenities":{"amenityV2":[{"amenityPresent":true,"name":[{"stringValue":"Free Wi-Fi"}]},
+            {"amenityPresent":false,"name":[{"stringValue":"Parking"}]}]}}]},
+          {"value":[{"about":{"text":[{"stringValue":"We are an office."}]}}]},
+          {"value":[{"actionData":{"actionTitle":[{"stringValue":"Menu"}],"actionLink":[{"link":[
+            {"quickLinkParams":{"url":"https://example/menu"}}]}]}}]},
+          {"value":[{"poiClaim":{"isClaimable":true,"claimUrl":"https://business.apple.com/?claimId=7"}}]}"""), "7", false)!!
+        assertEquals(listOf(Nearby("8", "Axis Bank", "", "Bank")), place.nearby)
+        assertTrue(place.sameAddress)
+        assertEquals(listOf("Free Wi-Fi"), place.amenities)
+        assertEquals("We are an office.", place.about)
+        assertEquals(listOf(Link("Menu", "https://example/menu")), place.links)
+        assertEquals("https://business.apple.com/?claimId=7", place.claimUrl)
+        assertNull(place.hours)
+    }
+
+    // Open from 9 to 9, Monday to Saturday, in India.
+    private fun officeHours() = AppleMaps.placePage(pageWith("""
+        {"value":[{"businessHours":{"hoursType":"NORMAL","calendar":[
+          {"daysIndex":[1,2,3,4,5,6],"timeRanges":[{"from":32400,"to":75600}]},
+          {"daysIndex":[0],"timeRanges":[]}]}}]},
+        {"value":[{"placeInfo":{"timezone":{"identifier":"Asia/Kolkata"}}}]}"""), "7", false)!!.hours!!
+
+    private fun clock(seconds: Int) = "%02d:%02d".format(seconds / 3600, seconds / 60 % 60)
+
+    private fun india(day: Int, hour: Int, minute: Int = 0) = java.time.ZonedDateTime.of(
+        2026, 12, day, hour, minute, 0, 0, java.time.ZoneId.of("Asia/Kolkata")).toEpochSecond()
+
+    @Test
+    fun saysWhetherItIsOpen() {
+        java.util.Locale.setDefault(java.util.Locale.US)
+        val hours = officeHours()
+        // The 27th of December 2026 is a Sunday.
+        assertEquals(Hours.State(Hours.Kind.Closed, "Closed Today", "Opens Mon 09:00"), hours.state(india(27, 12), ::clock))
+        assertEquals(Hours.State(Hours.Kind.Open, "Open", "Closes 21:00"), hours.state(india(28, 12), ::clock))
+        assertEquals(Hours.State(Hours.Kind.Soon, "Closing Soon", "Closes 21:00"), hours.state(india(28, 20, 30), ::clock))
+        assertEquals(Hours.State(Hours.Kind.Soon, "Opening Soon", "Opens 09:00"), hours.state(india(28, 8, 30), ::clock))
+        assertEquals(Hours.State(Hours.Kind.Closed, "Closed", "Opens Tue 09:00"), hours.state(india(28, 22), ::clock))
+        assertEquals(listOf("Sunday" to "Closed", "Mon – Sat" to "09:00 – 21:00"), Hours.rows(hours.usual, 0, ::clock))
+    }
+
+    @Test
+    fun countsHoursPastMidnight() {
+        val late = List(7) { listOf(Span(64800, Hours.DAY + 7200)) }
+        val hours = Hours(Week(late), zone = "Asia/Kolkata")
+        assertEquals(Hours.State(Hours.Kind.Open, "Open", "Closes 02:00"), hours.state(india(28, 0, 30), ::clock))
+        val always = Hours(Week(List(7) { listOf(Span(0, Hours.DAY)) }), zone = "Asia/Kolkata")
+        assertEquals("Open 24 Hours", always.state(india(28, 3), ::clock).text)
+        // A holiday week takes the place of the usual one while it lasts.
+        val shut = Week(List(7) { emptyList() }, india(28, 0)..india(29, 0))
+        assertEquals("Closed Today", Hours(always.usual, shut, "Asia/Kolkata").state(india(28, 12), ::clock).text)
+        assertEquals("Open 24 Hours", Hours(always.usual, shut, "Asia/Kolkata").state(india(20, 12), ::clock).text)
     }
 
     @Test

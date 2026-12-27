@@ -11,6 +11,18 @@ data class PlacePhoto(val title: String, val url: String, val credit: String)
 
 data class Guide(val title: String, val publisher: String, val image: String, val url: String)
 
+/**
+ * What people made of a place. [name] is the thing rated, or who gathered the ratings, and empty
+ * for the whole of it by Apple's count. [value] is a share who liked it, or marks out of some.
+ */
+data class Rating(val name: String, val count: Int, val value: String)
+
+/** Another place at the same address. */
+data class Nearby(val id: String, val name: String, val icon: String, val note: String)
+
+/** Something that can be done about a place on the web, such as seeing its menu. */
+data class Link(val title: String, val url: String)
+
 /** What Apple's page about a place says. */
 data class PlaceDetails(
     val id: String,
@@ -25,6 +37,15 @@ data class PlaceDetails(
     val coordinates: String = "",
     val phone: String = "",
     val website: String = "",
+    val ratings: List<Rating> = emptyList(),
+    val hours: Hours? = null,
+    val nearby: List<Nearby> = emptyList(),
+    /** Whether [nearby] are at this very address, rather than only near. */
+    val sameAddress: Boolean = false,
+    val amenities: List<String> = emptyList(),
+    val links: List<Link> = emptyList(),
+    /** Where its owner can claim it. */
+    val claimUrl: String = "",
 ) {
     companion object {
         /** Only places with a number for an ID have a page to read. */

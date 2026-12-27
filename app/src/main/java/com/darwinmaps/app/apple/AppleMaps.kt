@@ -4,14 +4,20 @@ package com.darwinmaps.app.apple
 
 import com.darwinmaps.app.Fact
 import com.darwinmaps.app.Guide
+import com.darwinmaps.app.Hours
 import com.darwinmaps.app.LatLon
+import com.darwinmaps.app.Link
 import com.darwinmaps.app.MapsException
+import com.darwinmaps.app.Nearby
 import com.darwinmaps.app.Place
 import com.darwinmaps.app.PlaceDetails
 import com.darwinmaps.app.PlacePhoto
+import com.darwinmaps.app.Rating
 import com.darwinmaps.app.Route
 import com.darwinmaps.app.RoutePoint
+import com.darwinmaps.app.Span
 import com.darwinmaps.app.Step
+import com.darwinmaps.app.Week
 import com.darwinmaps.app.distanceOnEarth
 import com.darwinmaps.app.map.Area
 import com.darwinmaps.app.map.Box
@@ -247,6 +253,9 @@ class AppleMaps(
                 .joinToString(",") { "${it.key}:${it.value}" }
         }
 
+        /** The start of 2001, from which Apple counts its times, in seconds since 1970. */
+        private const val APPLE_EPOCH = 978_307_200L
+
         private const val KIND = 6
         private const val COLOR = 82
         private const val RANK = 89
@@ -286,58 +295,153 @@ class AppleMaps(
             val place = pageData(page).at("initialState", "placeCache", id) ?: return null
 
             var named = false
+            var zone = ""
+            var usual: Week? = null
+            var special: Week? = null
             var details = PlaceDetails(id)
-            for (v in place.optJSONArray("component").objects().flatMap { it.optJSONArray("value").objects() }) {
-                v.at("entity")?.let {
-                    named = it.name("name").isNotEmpty()
-                    details = details.copy(phone = it.text("telephone"), website = it.text("url"))
-                }
-                v.at("addressObject")?.let {
-                    val lines = it.optJSONArray("formattedAddressLines")
-                    details = details.copy(location = it.text("locationAddress").ifEmpty { null }?.split('\n')
-                        ?: List(lines?.length() ?: 0) { i -> lines!!.optString(i) })
-                }
-                v.at("placeInfo", "center")?.point()?.let {
-                    details = details.copy(coordinates = PlaceDetails.coordinates(it.lat, it.lon))
-                }
-                v.at("styleAttributes")?.let { details = details.copy(icon = iconName(it)) }
-                v.at("factoid")?.let {
-                    val unit = it.text("unit").removePrefix("UNIT_TYPE_").lowercase(java.util.Locale.ROOT)
-                    val number = it.optDouble("number")
-                    if (!number.isNaN()) details = details.copy(facts = details.facts +
-                        Fact(it.text("title"), PlaceDetails.factValue(number, unit, imperial)))
-                }
-                v.at("rating")?.let {
-                    val most = it.optDouble("maxScore", 0.0)
-                    val count = it.optInt("numRatingsUsedForScore")
-                    val percent = (it.optDouble("score", 0.0) * 100 / most)
-                    if (most > 0 && count > 0) details = details.copy(
-                        facts = listOf(Fact("$count ratings", "${percent.roundToInt()}%")) + details.facts)
-                }
-                v.at("containmentPlace", "containmentLine")?.optJSONArray("formatString")?.optString(0)?.let {
-                    details = details.copy(category = it.replace(LINE_MARKS, ""))
-                }
-                v.at("textBlock")?.takeIf { it.text("title") == "Wikipedia" }?.let {
-                    details = details.copy(about = it.text("text"), aboutUrl = it.text("attributionUrl"))
-                }
-                v.at("categorizedPhotos")?.let {
-                    val first = it.optJSONArray("photo")?.optJSONObject(0)
-                    val url = first?.sized(600, 600).orEmpty()
-                    if (url.isNotEmpty() && details.photos.size < 3) details = details.copy(photos = details.photos +
-                        PlacePhoto(it.name("categoryName"), url, first?.at("attribution").text("displayName")))
-                }
-                v.at("placeCollection")?.let {
-                    val at = it.at("collectionId", "shardedId")
-                    val image = it.optJSONArray("photo")?.optJSONObject(0)?.sized(600, 400).orEmpty()
-                    val title = it.name("displayTitle")
-                    if (title.isNotEmpty() && image.isNotEmpty() && PlaceDetails.hasPage(at.text("muid")) &&
-                        details.guides.size < 12) {
-                        details = details.copy(guides = details.guides + Guide(title, it.at("publisher").text("name"), image,
-                            "$BASE/guides?curated=${at.text("muid")}&_provider=${at.text("resultProviderId")}"))
+            for (component in place.optJSONArray("component").objects()) {
+                // Ratings from elsewhere say on the component who gathered them.
+                val source = component.at("attribution").text("displayName")
+                for (v in component.optJSONArray("value").objects()) {
+                    v.at("entity")?.let {
+                        named = it.name("name").isNotEmpty()
+                        details = details.copy(phone = it.text("telephone"), website = it.text("url"))
+                    }
+                    v.at("addressObject")?.let {
+                        val lines = it.optJSONArray("formattedAddressLines")
+                        details = details.copy(location = it.text("locationAddress").ifEmpty { null }?.split('\n')
+                            ?: List(lines?.length() ?: 0) { i -> lines!!.optString(i) })
+                    }
+                    v.at("placeInfo")?.let { info ->
+                        zone = info.at("timezone").text("identifier")
+                        info.at("center")?.point()?.let {
+                            details = details.copy(coordinates = PlaceDetails.coordinates(it.lat, it.lon))
+                        }
+                    }
+                    v.at("styleAttributes")?.let { details = details.copy(icon = iconName(it)) }
+                    v.at("factoid")?.let {
+                        val unit = it.text("unit").removePrefix("UNIT_TYPE_").lowercase(java.util.Locale.ROOT)
+                        val number = it.optDouble("number")
+                        if (!number.isNaN()) details = details.copy(facts = details.facts +
+                            Fact(it.text("title"), PlaceDetails.factValue(number, unit, imperial)))
+                    }
+                    v.at("rating")?.let { details = rated(details, it, source) }
+                    v.at("businessHours")?.let {
+                        val week = week(it) ?: return@let
+                        if (week.during == null) usual = week else special = week
+                    }
+                    v.at("containmentPlace", "containmentLine")?.optJSONArray("formatString")?.optString(0)?.let {
+                        details = details.copy(category = it.replace(LINE_MARKS, ""))
+                    }
+                    v.at("textBlock")?.takeIf { it.text("title") == "Wikipedia" }?.let {
+                        details = details.copy(about = it.text("text"), aboutUrl = it.text("attributionUrl"))
+                    }
+                    // What the business says of itself, unless Wikipedia has something.
+                    v.at("about")?.let {
+                        if (details.about.isEmpty()) details = details.copy(about = it.name("text"))
+                    }
+                    v.at("amenities")?.let {
+                        details = details.copy(amenities = it.optJSONArray("amenityV2").objects()
+                            .filter { one -> one.optBoolean("amenityPresent") }.map { one -> one.name("name") }
+                            .filter { name -> name.isNotEmpty() }.distinct())
+                    }
+                    v.at("templatePlace")?.let {
+                        details = details.copy(nearby = it.optJSONArray("templateData").objects().mapNotNull(::nearby))
+                    }
+                    v.at("relatedPlace")?.let { details = details.copy(sameAddress = it.text("type") == "RELATED_PLACE_AT_POI") }
+                    v.at("actionData")?.let {
+                        val title = it.name("actionTitle")
+                        val url = it.optJSONArray("actionLink").objects()
+                            .flatMap { action -> action.optJSONArray("link").objects() }
+                            .map { link -> link.at("quickLinkParams").text("url").ifEmpty { link.at("appClipParams").text("url") } }
+                            .firstOrNull { url -> url.startsWith("https://") }
+                        if (title.isNotEmpty() && url != null && details.links.none { link -> link.title == title }) {
+                            details = details.copy(links = details.links + Link(title, url))
+                        }
+                    }
+                    v.at("poiClaim")?.takeIf { it.optBoolean("isClaimable") }?.let {
+                        details = details.copy(claimUrl = it.text("claimUrl"))
+                    }
+                    v.at("categorizedPhotos")?.let {
+                        val first = it.optJSONArray("photo")?.optJSONObject(0)
+                        val url = first?.sized(600, 600).orEmpty()
+                        if (url.isNotEmpty() && details.photos.size < 3) details = details.copy(photos = details.photos +
+                            PlacePhoto(it.name("categoryName"), url, first?.at("attribution").text("displayName")))
+                    }
+                    v.at("placeCollection")?.let {
+                        val at = it.at("collectionId", "shardedId")
+                        val image = it.optJSONArray("photo")?.optJSONObject(0)?.sized(600, 400).orEmpty()
+                        val title = it.name("displayTitle")
+                        if (title.isNotEmpty() && image.isNotEmpty() && PlaceDetails.hasPage(at.text("muid")) &&
+                            details.guides.size < 12) {
+                            details = details.copy(guides = details.guides + Guide(title, it.at("publisher").text("name"), image,
+                                "$BASE/guides?curated=${at.text("muid")}&_provider=${at.text("resultProviderId")}"))
+                        }
                     }
                 }
             }
+            (usual ?: special)?.let {
+                details = details.copy(hours = Hours(it, special, zone))
+            }
             return if (named) details else null
+        }
+
+        /** Adds one of the page's ratings: a price range, a share who liked it, or marks. */
+        private fun rated(details: PlaceDetails, rating: JSONObject, source: String): PlaceDetails {
+            val score = rating.optDouble("score", 0.0)
+            val most = rating.optDouble("maxScore", 0.0)
+            val count = rating.optInt("numRatingsUsedForScore")
+            if (rating.text("ratingType") == "PRICE_RANGE") {
+                val sign = rating.text("currencySymbol").ifEmpty { "$" }
+                return if (score < 1) details
+                else details.copy(facts = details.facts + Fact("Price", sign.repeat(score.roundToInt())))
+            }
+            if (most <= 0 || count <= 0) return details
+            val apple = most == 100.0
+            val value = if (apple) "${score.roundToInt()}%"
+            else "%.1f / %d".format(java.util.Locale.US, score, most.roundToInt())
+            val name = rating.name("appleRatingCategory").ifEmpty { if (apple) "" else source }
+            return details.copy(ratings = details.ratings + Rating(name, count, value))
+        }
+
+        /** A week of opening hours. Apple counts the ends of a special one from the start of 2001. */
+        private fun week(hours: JSONObject): Week? {
+            val days = MutableList(7) { emptyList<Span>() }
+            var any = false
+            for (entry in hours.optJSONArray("calendar").objects()) {
+                val index = entry.optJSONArray("daysIndex") ?: continue
+                val spans = entry.optJSONArray("timeRanges").objects().map {
+                    val from = it.optInt("from")
+                    val to = it.optInt("to")
+                    Span(from, if (to <= from) to + Hours.DAY else to)
+                }
+                for (i in 0 until index.length()) {
+                    val day = index.optInt(i, -1)
+                    if (day in 0..6) {
+                        days[day] = spans
+                        any = true
+                    }
+                }
+            }
+            if (!any) return null
+            if (hours.text("hoursType") != "SPECIAL") return Week(days)
+            val from = hours.text("start").toLongOrNull() ?: return null
+            val until = hours.text("end").toLongOrNull() ?: return null
+            return Week(days, from + APPLE_EPOCH..until + APPLE_EPOCH)
+        }
+
+        private fun nearby(entry: JSONObject): Nearby? {
+            val id = entry.at("mapsId", "shardedId").text("muid")
+            val name = entry.name("title")
+            if (name.isEmpty() || !PlaceDetails.hasPage(id)) return null
+            val footer = entry.at("footer")
+            val rating = footer.at("ratingData")?.optJSONArray("rating").objects()
+                .firstOrNull { it.text("ratingType") != "PRICE_RANGE" }
+            val note = footer.at("categoryData").name("categoryName").ifEmpty {
+                if (rating == null) "" else "★ %.1f (%,d)".format(java.util.Locale.US,
+                    rating.optDouble("score"), rating.optInt("numRatingsUsedForScore"))
+            }
+            return Nearby(id, name, entry.at("poiIcon")?.let(::iconName).orEmpty(), note)
         }
 
         /** The picture at about the size asked for, where Apple offers to make one. */
@@ -370,7 +474,7 @@ class AppleMaps(
                     JSONObject().put("AvoidHighways", avoidHighways).put("AvoidTolls", avoidTolls))
                 .put("clientTimeInfo", JSONObject()
                     // Apple counts from the start of 2001.
-                    .put("clientRequestTime", now / 1000 - 978_307_200)
+                    .put("clientRequestTime", now / 1000 - APPLE_EPOCH)
                     .put("clientTimezoneOffset", zone.getOffset(now) / 3_600_000.0)
                     .put("clientHourOfDay", calendar.get(java.util.Calendar.HOUR_OF_DAY))
                     .put("clientDayOfWeek", calendar.get(java.util.Calendar.DAY_OF_WEEK) - 1))
