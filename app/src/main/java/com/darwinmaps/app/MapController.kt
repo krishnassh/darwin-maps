@@ -75,8 +75,9 @@ class MapController(private val context: Context) {
     /** Whether the camera stays with the arrow during navigation. */
     var following = true
         set(value) {
+            // Only leaving the arrow counts: being told again must not undo what overview() set.
+            if (field && !value) dragged = true
             field = value
-            if (!value) dragged = true
         }
     /** The compass reading, while something listens to it during navigation. */
     var facing: Double? = null
