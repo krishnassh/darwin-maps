@@ -28,7 +28,7 @@ data class Place(
 )
 
 enum class MapType(val id: String, val label: String) {
-    Default("default", "Explore"), Satellite("satellite", "Satellite")
+    Default("default", "Explore"), Driving("driving", "Driving"), Satellite("satellite", "Satellite")
 }
 
 /** Something went wrong that has its own explanation, meant for the user. */

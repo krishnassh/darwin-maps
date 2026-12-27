@@ -89,15 +89,14 @@ class MapController(private val context: Context) {
     /** Whether the map turns with the phone even while the position has a direction. */
     var headingUp = false
 
-    /** Degrees from north that point up the screen, and whether that is far enough to matter. */
+    /** Degrees from north that point up the screen. */
     var bearing by mutableDoubleStateOf(0.0)
         private set
-    var turned by mutableStateOf(false)
-        private set
-    /** Whether the map is seen from the side, and whether it is near enough for that to help. */
+    /** Whether the map is seen from the side. */
     var tilted by mutableStateOf(false)
         private set
-    var close by mutableStateOf(false)
+    /** The middle of the map, to a few metres, or null while it is too far out to mean a street. */
+    var street by mutableStateOf<LatLon?>(null)
         private set
 
     /** The part of the screen that nothing covers, as pixels in from each side. */
@@ -169,9 +168,10 @@ class MapController(private val context: Context) {
         context.filesDir.listFiles { file -> file.name.startsWith("mbgl-offline.db") }?.forEach { it.delete() }
         view.onCamera = {
             bearing = it.bearing
-            turned = it.bearing > 1 && it.bearing < 359
             tilted = it.tilt > 1
-            close = it.zoom >= 14
+            // Rounded, so that a fix that trembles does not count as moving.
+            street = if (it.zoom < 14) null
+            else LatLon(Math.rint(it.lat * 10_000) / 10_000, Math.rint(it.lon * 10_000) / 10_000)
         }
         view.onGesture = {
             if (puck == null) tracking = Tracking.Off
@@ -216,8 +216,8 @@ class MapController(private val context: Context) {
         view.close()
     }
 
-    fun look(dark: Boolean, satellite: Boolean) {
-        view.style(dark, satellite)
+    fun look(dark: Boolean, type: MapType, labels: Boolean) {
+        view.style(dark, type == MapType.Satellite, labels, type == MapType.Driving)
     }
 
     /** Asks again for what failed to load. */
@@ -503,7 +503,7 @@ class MapController(private val context: Context) {
 
     fun northUp() {
         if (tracking == Tracking.Heading) tracking = Tracking.Follow
-        fly(view.camera.copy(bearing = 0.0, tilt = 0.0, lower = anchor(tracking)), 300)
+        fly(view.camera.copy(bearing = 0.0, lower = anchor(tracking)), 300)
     }
 
     /** Looks at the map from the side, or from above again. */

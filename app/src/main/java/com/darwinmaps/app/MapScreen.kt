@@ -22,12 +22,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -36,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -52,12 +48,21 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.darwinmaps.app.lookaround.LookAroundViewer
+import com.darwinmaps.app.lookaround.Panorama
+import com.darwinmaps.app.lookaround.lookAround
+import java.io.IOException
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 
 private const val MAP_FAILED = "Can't load the map"
 private val SIDEBAR = 390.dp
+/** How far from the middle of the map Look Around may be, in metres. */
+private const val LOOK_AROUND_REACH = 100.0
+/** Who Apple's map data is from. */
+private const val APPLE_CREDITS = "https://gspe21-ssl.ls.apple.com/html/attribution.html"
 
 /** What the sheet over the map is showing. */
 private enum class Showing { Home, Place, Directions, Modes }
@@ -108,7 +113,10 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     val prefs = remember { context.getSharedPreferences("map", Context.MODE_PRIVATE) }
     val map = remember {
         val camera = prefs.getString("camera", null)
-        if (model.mapType.isEmpty()) model.mapType = prefs.getString("type", null).orEmpty()
+        if (model.mapType.isEmpty()) {
+            model.mapType = prefs.getString("type", null).orEmpty()
+            model.labels = prefs.getBoolean("labels", true)
+        }
         MapController(activity).also { map ->
             map.restore(camera)
             // With nowhere to return to, start where the user is if we may know that.
@@ -164,7 +172,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 }
                 Lifecycle.Event.ON_STOP -> {
                     map.stop()
-                    val edit = prefs.edit().putString("type", model.mapType)
+                    val edit = prefs.edit().putString("type", model.mapType).putBoolean("labels", model.labels)
                     map.camera()?.let { edit.putString("camera", it) }
                     edit.apply()
                 }
@@ -179,7 +187,26 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     }
 
     val type = MapType.entries.firstOrNull { it.id == model.mapType } ?: MapType.Default
-    LaunchedEffect(type, dark) { map.look(dark, type == MapType.Satellite) }
+    LaunchedEffect(type, dark, model.labels) { map.look(dark, type, model.labels) }
+
+    // Look Around at the middle of the map, asked for once it has come to rest.
+    var scene by remember { mutableStateOf<Panorama?>(null) }
+    var lookingAt by remember { mutableStateOf<Panorama?>(null) }
+    LaunchedEffect(map) {
+        snapshotFlow { map.street }.collectLatest { at ->
+            if (at == null) {
+                scene = null
+                return@collectLatest
+            }
+            delay(700)
+            scene = try {
+                lookAround(at, LOOK_AROUND_REACH)
+            } catch (e: IOException) {
+                // Without a connection there is nothing to offer.
+                null
+            }
+        }
+    }
 
     val navigating = model.navigating
     val destination = model.destination
@@ -442,9 +469,11 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     // Pictures of the ground are dark, and what lies over them is too: light glass turns muddy on them, and the
     // dark writing of the status bar is lost.
     val overPictures = type == MapType.Satellite
-    LaunchedEffect(overPictures && page.isEmpty(), dark) {
+    // Look Around covers the whole screen with a picture too.
+    val onPicture = (overPictures && page.isEmpty()) || lookingAt != null
+    LaunchedEffect(onPicture, dark) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        val light = !dark && !(overPictures && page.isEmpty())
+        val light = !dark && !onPicture
         bars.isAppearanceLightStatusBars = light
         bars.isAppearanceLightNavigationBars = light
     }
@@ -498,49 +527,41 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             fun Modifier.above() = offset {
                 IntOffset(0, -(if (wide) under.toPx() else sheet.height + 12.dp.toPx()).toInt())
             }
+            // Where north is, the view from the side and Look Around on the left; the map and the user on the right.
             Column(
-                Modifier.align(Alignment.BottomEnd).above().padding(end = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                Modifier.align(Alignment.BottomStart).above().padding(start = (if (wide) SIDEBAR else 0.dp) + 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Shows where north is once the map is turned, and turns it back.
-                if (map.turned) Box(
-                    Modifier.glass(24.dp, ::seen).pressable(map::northUp).size(48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(rememberVectorPainter(Icons.Compass), "Turn north up",
-                        // Read while drawing, or the whole screen would be made anew as the map turns.
-                        Modifier.size(30.dp).graphicsLayer { rotationZ = -map.bearing.toFloat() })
-                }
-                Column(Modifier.glass(24.dp, ::seen)) {
-                    MapButton(if (type == MapType.Satellite) Icons.Satellite else Icons.Map, "Map modes", ink()) {
-                        modes = true
-                    }
-                    MapButton(
-                        when (tracking) {
-                            Tracking.Off -> Icons.Location
-                            Tracking.Follow -> Icons.Located
-                            Tracking.Heading -> Icons.Heading
-                        },
-                        "My location",
-                    ) {
-                        withLocation { granted ->
-                            if (granted) {
-                                map.showUserLocation(true)
-                                map.cycleTracking()
-                            }
-                        }
-                    }
-                }
-            }
-            AnimatedVisibility(
-                map.close || map.tilted,
-                Modifier.align(Alignment.BottomStart).above().padding(start = (if (wide) SIDEBAR else 0.dp) + 14.dp),
-                enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut(),
-            ) {
+                CompassButton({ map.bearing }, map::northUp, ::seen)
                 Box(
                     Modifier.glass(24.dp, ::seen).pressable(map::toggleTilt).size(48.dp),
                     contentAlignment = Alignment.Center,
-                ) { Text(if (map.tilted) "2D" else "3D", weight = FontWeight.SemiBold) }
+                ) { Text(if (map.tilted) "2D" else "3D", size = 19.sp, weight = FontWeight.SemiBold) }
+                scene?.let { found ->
+                    Box(
+                        Modifier.glass(24.dp, ::seen).pressable({ lookingAt = found }).size(48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Binoculars, "Look Around", size = 27.dp) }
+                }
+            }
+            Column(Modifier.align(Alignment.BottomEnd).above().padding(end = 20.dp).glass(24.dp, ::seen)) {
+                MapButton(Icons.Globe, "Map modes", ink()) { modes = true }
+                MapButton(
+                    // As Apple has it: hollow, then filled while following, then upright while turning too.
+                    when (tracking) {
+                        Tracking.Off -> Icons.Location
+                        Tracking.Follow -> Icons.Located
+                        Tracking.Heading -> Icons.HeadingUp
+                    },
+                    "My location", ink(),
+                ) {
+                    withLocation { granted ->
+                        if (granted) {
+                            map.showUserLocation(true)
+                            map.cycleTracking()
+                        }
+                    }
+                }
             }
 
             MapSheet(sheet, under, if (wide) SIDEBAR else Dp.Unspecified) {
@@ -618,7 +639,12 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                                 )
                             }
                         }
-                        Showing.Modes -> fitting { MapModes(type, { model.mapType = it.id }) { modes = false } }
+                        Showing.Modes -> fitting {
+                            MapModes(
+                                type, { model.mapType = it.id }, model.labels, { model.labels = it },
+                                onCredits = { open(Intent(Intent.ACTION_VIEW, Uri.parse(APPLE_CREDITS))) },
+                            ) { modes = false }
+                        }
                     }
                 }
             }
@@ -740,6 +766,9 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 }, onClose = close)
             "steps" -> if (route != null && destination != null) StepsPage(route, destination, imperial(), close)
         } }
+
+        // Last, so that it is over everything and its back gesture comes first.
+        lookingAt?.let { LookAroundViewer(it, { lookingAt = null }, Modifier.fillMaxSize()) }
     } }
 }
 

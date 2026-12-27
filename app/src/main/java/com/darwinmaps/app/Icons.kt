@@ -1,6 +1,7 @@
 package com.darwinmaps.app
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -22,7 +23,6 @@ object Icons {
     val Located by icon("located", "M402-402 143-507q-13-5-19-15.5t-6-21.5q0-11 6.5-21.5T144-581l614-228q12-5 23-2t19 11q8 8 11 19t-2 23L581-144q-5 13-15.5 19.5T544-118q-11 0-21.5-6T507-143L402-402Z")
     val Heading by icon("heading", "M480-240 222-130q-13 5-24.5 2.5T178-138q-8-8-10.5-20t2.5-25l273-615q5-12 15.5-18t21.5-6q11 0 21.5 6t15.5 18l273 615q5 13 2.5 25T782-138q-8 8-19.5 10.5T738-130L480-240Z")
     val Map by icon("map", "m574-129-214-75-186 72q-10 4-19.5 2.5T137-136q-8-5-12.5-13.5T120-169v-561q0-13 7.5-23t20.5-15l186-63q6-2 12.5-3t13.5-1q7 0 13.5 1t12.5 3l214 75 186-72q10-4 19.5-2.5T823-824q8 5 12.5 13.5T840-791v561q0 13-7.5 23T812-192l-186 63q-6 2-12.5 3t-13.5 1q-7 0-13.5-1t-12.5-3Zm-14-89v-468l-160-56v468l160 56Z")
-    val Satellite by icon("satellite", "M324-111.5Q251-143 197-197t-85.5-127Q80-397 80-480t31.5-156Q143-709 197-763t127-85.5Q397-880 480-880t156 31.5Q709-817 763-763t85.5 127Q880-563 880-480t-31.5 156Q817-251 763-197t-127 85.5Q563-80 480-80t-156-31.5ZM440-162v-78q-33 0-56.5-23.5T360-320v-40L168-552q-3 18-5.5 36t-2.5 36q0 121 79.5 212T440-162Zm276-102q41-45 62.5-100.5T800-480q0-98-54.5-179T600-776v16q0 33-23.5 56.5T520-680h-80v80q0 17-11.5 28.5T400-560h-80v80h240q17 0 28.5 11.5T600-440v120h40q26 0 47 15.5t29 40.5Z")
     val Home by icon("home", "M160-200v-360q0-19 8.5-36t23.5-28l240-180q21-16 48-16t48 16l240 180q15 11 23.5 28t8.5 36v360q0 33-23.5 56.5T720-120H600q-17 0-28.5-11.5T560-160v-200q0-17-11.5-28.5T520-400h-80q-17 0-28.5 11.5T400-360v200q0 17-11.5 28.5T360-120H240q-33 0-56.5-23.5T160-200Z")
     val Work by icon("work", "M160-120q-33 0-56.5-23.5T80-200v-440q0-33 23.5-56.5T160-720h160v-80q0-33 23.5-56.5T400-880h160q33 0 56.5 23.5T640-800v80h160q33 0 56.5 23.5T880-640v440q0 33-23.5 56.5T800-120H160Zm240-600h160v-80H400v80Z")
     val Plus by icon("plus", "M440-440H240q-17 0-28.5-11.5T200-480q0-17 11.5-28.5T240-520h200v-200q0-17 11.5-28.5T480-760q17 0 28.5 11.5T520-720v200h200q17 0 28.5 11.5T760-480q0 17-11.5 28.5T720-440H520v200q0 17-11.5 28.5T480-200q-17 0-28.5-11.5T440-240v-200Z")
@@ -65,10 +65,24 @@ object Icons {
                 strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
             .build()
     }
-    /** The needle of a compass, which points north. */
-    val Compass by lazy {
-        ImageVector.Builder("compass", 24.dp, 24.dp, 24f, 24f)
-            .addPath(addPathNodes("M12,2l4.5,10h-9z"), fill = SolidColor(Color(0xFFFF3B30)))
-            .addPath(addPathNodes("M12,22l4.5,-10h-9z"), fill = SolidColor(Color(0xFFAEAEB2))).build()
+    val Globe by icon("globe", "M324-111.5Q251-143 197-197t-85.5-127Q80-397 80-480t31.5-156Q143-709 197-763t127-85.5Q397-880 480-880t156 31.5Q709-817 763-763t85.5 127Q880-563 880-480t-31.5 156Q817-251 763-197t-127 85.5Q563-80 480-80t-156-31.5ZM440-162v-78q-33 0-56.5-23.5T360-320v-40L168-552q-3 18-5.5 36t-2.5 36q0 121 79.5 212T440-162Zm276-102q41-45 62.5-100.5T800-480q0-98-54.5-179T600-776v16q0 33-23.5 56.5T520-680h-80v80q0 17-11.5 28.5T400-560h-80v80h240q17 0 28.5 11.5T600-440v120h40q26 0 47 15.5t29 40.5Z")
+    val Account by icon("account", "M234-276q51-39 114-61.5T480-360q69 0 132 22.5T726-276q35-41 54.5-93T800-480q0-133-93.5-226.5T480-800q-133 0-226.5 93.5T160-480q0 59 19.5 111t54.5 93Zm146.5-204.5Q340-521 340-580t40.5-99.5Q421-720 480-720t99.5 40.5Q620-639 620-580t-40.5 99.5Q539-440 480-440t-99.5-40.5ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Z")
+    /** The arrow while the map turns with the phone: upright, under a mark for ahead. */
+    val HeadingUp by lazy {
+        ImageVector.Builder("headingup", 24.dp, 24.dp, 24f, 24f)
+            .addPath(addPathNodes("M11,1.5h2v4.5h-2z"), fill = SolidColor(Color.Black))
+            .addPath(addPathNodes("M12,7.5l6.5,14.5l-6.5,-3.5l-6.5,3.5z"), fill = SolidColor(Color.Black)).build()
+    }
+    /** Two barrels, each with its lens, and the bridge between. */
+    val Binoculars by lazy {
+        ImageVector.Builder("binoculars", 24.dp, 24.dp, 24f, 24f).apply {
+            for (barrel in listOf(
+                "M7,4h2.5a1.5,1.5,0,0,1,1.5,1.5v10a4.5,4.5,0,1,1,-8.7,-1.6l2.4,-8a2.5,2.5,0,0,1,2.3,-1.9z" +
+                    "M6.5,13.3a2.2,2.2,0,1,0,0,4.4a2.2,2.2,0,1,0,0,-4.4z",
+                "M17,4h-2.5a1.5,1.5,0,0,0,-1.5,1.5v10a4.5,4.5,0,1,0,8.7,-1.6l-2.4,-8a2.5,2.5,0,0,0,-2.3,-1.9z" +
+                    "M17.5,13.3a2.2,2.2,0,1,0,0,4.4a2.2,2.2,0,1,0,0,-4.4z",
+            )) addPath(addPathNodes(barrel), PathFillType.EvenOdd, fill = SolidColor(Color.Black))
+            addPath(addPathNodes("M10,7.5h4v5h-4z"), fill = SolidColor(Color.Black))
+        }.build()
     }
 }

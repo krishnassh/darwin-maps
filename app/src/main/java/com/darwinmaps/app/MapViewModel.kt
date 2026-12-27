@@ -82,6 +82,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var typing: Job? = null
 
     var mapType by mutableStateOf("")
+    /** Whether the map names what is on it. */
+    var labels by mutableStateOf(true)
 
     var loading by mutableStateOf(false)
         private set

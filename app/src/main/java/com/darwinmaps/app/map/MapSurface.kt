@@ -191,7 +191,9 @@ class MapSurface(
 
     private fun want(keys: LongArray) = tiles.want(keys)
 
-    fun style(dark: Boolean, satellite: Boolean) { map?.style(dark, satellite) }
+    fun style(dark: Boolean, satellite: Boolean, labels: Boolean, driving: Boolean) {
+        map?.style(dark, satellite, labels, driving)
+    }
     fun markers(list: List<Marker>) { map?.markers(list) }
     fun trails(list: List<Trail>) { map?.trails(list) }
 
