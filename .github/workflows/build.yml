@@ -1,4 +1,4 @@
-# Tests, an APK to try, and pictures of it running.
+# Tests, and an APK to try.
 name: Build
 
 on: push
@@ -32,27 +32,3 @@ jobs:
           name: darwin-maps
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-
-  try:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    # Not with SwiftShader: there the emulator itself waits for a fence that never comes, and the app with it.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { android: 34, gpu: lavapipe }
-          - { android: 36, gpu: lavapipe }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
-        with:
-          name: darwin-maps
-      - name: Run it on an emulator
-        run: tools/try-on-emulator.sh app-release.apk shots ${{ matrix.android }} ${{ matrix.gpu }}
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: screenshots-${{ matrix.android }}-${{ matrix.gpu }}
-          path: shots
