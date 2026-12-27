@@ -334,48 +334,7 @@ void Map::places() {
     host.enter(false);
 }
 
-/** The paints of buildings that stand up: roofs and walls in the areas' list, rims in the lines'. */
-void Map::standingPaints(std::vector<Shown>& list) {
-    const bool night = dark;
-    const int zoom = int(std::floor(camera.zoom));
-    const float part = float(camera.zoom - zoom);
-    for (Shown& shown : list) {
-        const Tile& tile = *shown.loaded->tile;
-        const size_t count = tile.areaStyles.size();
-        VkDeviceSize offset = 0;
-        auto* out = reinterpret_cast<Paint*>(gpu.stream(2 * count * sizeof(Paint), sizeof(Paint), offset));
-        if (!out) {
-            shown.loaded = nullptr;
-            continue;
-        }
-        shown.areas = uint32_t(offset / sizeof(Paint));
-        shown.lines = shown.areas + uint32_t(count);
-        for (size_t i = 0; i < count; i++) {
-            // A building's edge has the same number as its area.
-            const Look& edge = i < tile.lineStyles.size() ? tile.lineStyles[i].at(zoom) : Style().at(zoom);
-            const Paint roof = roofPaint(areaPaint(tile.areaStyles[i], zoom, part), edge, night);
-            out[i] = roof;
-            out[count + i] = rimPaint(roof, night);
-        }
-    }
-    std::erase_if(list, [](const Shown& s) { return !s.loaded; });
-}
-
-/** How high buildings stand now, from 0 to 1: they rise as the map is tilted, and as it comes close to them. */
-float Map::rise() const {
-    const double tilted = std::clamp(camera.tilt / 20, 0., 1.), close = std::clamp((camera.zoom - 14.4) / .8, 0., 1.);
-    return float(tilted * close);
-}
-
-/** The height of a tile's buildings, in the tile's units. */
-float Map::lift(const TileId& id) const {
-    constexpr double AROUND = 40'075'017;
-    // The world is stretched away from the equator, and so are its metres.
-    const double stretch = std::cosh(M_PI * (1 - 2 * (id.top() + id.size() / 2)));
-    return float(BUILDING_HEIGHT * stretch / (AROUND * id.size()) * EXTENT) * rise();
-}
-
-// MARK: A frame
+// MARK: Where tiles are
 
 Push Map::at(const TileId& id, float over) const {
     Push p{};
@@ -498,6 +457,47 @@ void Map::paints(std::vector<Shown>& list, bool areas, bool white) {
         out->fill = landColor(dark, camera.zoom);
     }
     std::erase_if(list, [](const Shown& s) { return !s.loaded; });
+}
+
+/** The paints of buildings that stand up: roofs and walls in the areas' list, rims in the lines'. */
+void Map::standingPaints(std::vector<Shown>& list) {
+    const bool night = dark;
+    const int zoom = int(std::floor(camera.zoom));
+    const float part = float(camera.zoom - zoom);
+    for (Shown& shown : list) {
+        const Tile& tile = *shown.loaded->tile;
+        const size_t count = tile.areaStyles.size();
+        VkDeviceSize offset = 0;
+        auto* out = reinterpret_cast<Paint*>(gpu.stream(2 * count * sizeof(Paint), sizeof(Paint), offset));
+        if (!out) {
+            shown.loaded = nullptr;
+            continue;
+        }
+        shown.areas = uint32_t(offset / sizeof(Paint));
+        shown.lines = shown.areas + uint32_t(count);
+        for (size_t i = 0; i < count; i++) {
+            // A building's edge has the same number as its area.
+            const Look& edge = i < tile.lineStyles.size() ? tile.lineStyles[i].at(zoom) : Style().at(zoom);
+            const Paint roof = roofPaint(areaPaint(tile.areaStyles[i], zoom, part), edge, night);
+            out[i] = roof;
+            out[count + i] = rimPaint(roof, night);
+        }
+    }
+    std::erase_if(list, [](const Shown& s) { return !s.loaded; });
+}
+
+/** How high buildings stand now, from 0 to 1: they rise as the map is tilted, and as it comes close to them. */
+float Map::rise() const {
+    const double tilted = std::clamp(camera.tilt / 20, 0., 1.), close = std::clamp((camera.zoom - 14.4) / .8, 0., 1.);
+    return float(tilted * close);
+}
+
+/** The height of a tile's buildings, in the tile's units. */
+float Map::lift(const TileId& id) const {
+    constexpr double AROUND = 40'075'017;
+    // The world is stretched away from the equator, and so are its metres.
+    const double stretch = std::cosh(M_PI * (1 - 2 * (id.top() + id.size() / 2)));
+    return float(BUILDING_HEIGHT * stretch / (AROUND * id.size()) * EXTENT) * rise();
 }
 
 /** Lines go layer by layer over all tiles, edges first, so that roads join where they cross. */
