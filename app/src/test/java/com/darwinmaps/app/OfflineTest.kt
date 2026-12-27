@@ -129,12 +129,20 @@ class OfflineTest {
         val most = java.util.concurrent.atomic.AtomicInteger()
         suspend fun many(n: Int, fail: Boolean = false) = coroutineScope {
             most.set(0)
-            repeat(n) { launch(Dispatchers.Default) { runCatching { throttle.use {
-                most.accumulateAndGet(under.incrementAndGet(), ::maxOf)
-                delay(2)
-                under.decrementAndGet()
-                if (fail) throw IOException()
-            } } } }
+            repeat(n) {
+                launch(Dispatchers.Default) {
+                    try {
+                        throttle.use {
+                            most.accumulateAndGet(under.incrementAndGet(), ::maxOf)
+                            delay(2)
+                            under.decrementAndGet()
+                            if (fail) throw IOException()
+                        }
+                    } catch (e: IOException) {
+                        // Asked for above.
+                    }
+                }
+            }
         }
         many(600)
         assertEquals(Throttle.MOST, throttle.limit)

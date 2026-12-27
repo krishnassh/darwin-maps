@@ -46,7 +46,13 @@ fun EditPage(
     fun choose() = gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     // Straight to the name, which is what most come to change.
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) {
+        try {
+            first.requestFocus()
+        } catch (e: IllegalStateException) {
+            // The field is not on the screen yet: a tap will bring the keyboard.
+        }
+    }
     Page("Edit Place", onClose) {
         item {
             Column(
