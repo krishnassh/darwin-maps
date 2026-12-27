@@ -434,7 +434,7 @@ class AppleMaps(
             val id = entry.at("mapsId", "shardedId").text("muid")
             val name = entry.name("title")
             if (name.isEmpty() || !PlaceDetails.hasPage(id)) return null
-            val footer = entry.at("footer")
+            val footer = entry.at("footer") ?: JSONObject()
             val rating = footer.at("ratingData")?.optJSONArray("rating").objects()
                 .firstOrNull { it.text("ratingType") != "PRICE_RANGE" }
             val note = footer.at("categoryData").name("categoryName").ifEmpty {
