@@ -7,6 +7,8 @@ sealed interface Session {
     data class Planning(
         val from: LatLon, val to: Place, val mode: String,
         val routes: List<Route> = emptyList(), val chosen: Int = 0,
+        /** Places to call at on the way, the next first. */
+        val stops: List<Place> = emptyList(),
     ) : Session
     data class Navigating(val rerouting: Boolean = false) : Session
 }

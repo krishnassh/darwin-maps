@@ -19,6 +19,8 @@ data class Route(
     val note: String,
     val points: List<RoutePoint>,
     val steps: List<Step>,
+    /** How far along it each stop on the way is, in order. */
+    val stops: List<Double> = emptyList(),
 ) {
     /** The point [offset] metres along. */
     fun pointAt(offset: Double): LatLon {
@@ -46,6 +48,39 @@ data class Route(
         val (east, north) = metres(a.lat, a.lon, b.lat, b.lon)
         return (Math.toDegrees(atan2(east, north)) + 360) % 360
     }
+}
+
+/**
+ * One route out of several, each of which starts where the one before ends, at the stop named
+ * in [stops]. So that every way of finding a route can also go by way of somewhere.
+ */
+fun joined(legs: List<Route>, stops: List<String>): Route {
+    val points = ArrayList<RoutePoint>()
+    val steps = ArrayList<Step>()
+    val reached = ArrayList<Double>()
+    legs.forEachIndexed { i, leg ->
+        val last = points.lastOrNull()
+        val first = leg.points.first()
+        val gap = if (last == null) 0.0 else distanceOnEarth(last.lat, last.lng, first.lat, first.lng)
+        val base = (last?.offset ?: 0.0) + gap
+        for (point in leg.points) {
+            if (point === first && last != null && gap < 0.5) continue
+            points += point.copy(offset = base + point.offset)
+        }
+        val moves = leg.steps.map { it.copy(offset = base + it.offset) }
+        val stop = stops.getOrNull(i)
+        if (i == legs.lastIndex || stop == null) {
+            steps += moves
+        } else {
+            val end = points.last().offset
+            steps += moves.filter { it.type != "ARRIVE" }
+            steps += Step(end, "Arrive at $stop", "ARRIVE")
+            reached += end
+        }
+    }
+    return Route(
+        legs.first().name, legs.sumOf { it.meters }, legs.sumOf { it.seconds },
+        legs.map { it.note }.filter { it.isNotEmpty() }.distinct().joinToString(" · "), points, steps, reached)
 }
 
 /** East and north offset in metres; accurate enough over one road segment. */

@@ -15,8 +15,10 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 
 /** What the user is looking at, and the requests that fill it in. */
 class MapViewModel(app: Application) : AndroidViewModel(app) {
@@ -71,6 +73,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     val navigating get() = sessions.top is Session.Navigating
     val rerouting get() = sessions.find<Session.Navigating>()?.rerouting == true
     var following by mutableStateOf(true)
+    /** Where the route calls on its way. */
+    val stops get() = planning?.stops.orEmpty()
 
     /** Matches for what is being typed. */
     var suggestions by mutableStateOf<List<Place>>(emptyList())
@@ -240,21 +244,57 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         planning?.let { plan(it.from, it.to, newMode) }
     }
 
-    /** Replaces the route while navigating. The old one stays if the request fails. */
-    fun reroute(from: LatLon) {
+    /**
+     * Replaces the route while navigating, to go by way of [via]. The old one stays if the
+     * request fails.
+     */
+    fun reroute(from: LatLon, via: List<Place> = stops) {
         val now = planning ?: return
         sessions = sessions.change<Session.Navigating> { it.copy(rerouting = true) }
         start {
             try {
-                val found = fetchRoutes(from, now.to, now.mode)
-                if (found.isNotEmpty()) sessions = sessions.change<Session.Planning> {
-                    it.copy(from = from, routes = found, chosen = 0)
+                val found = if (via.isEmpty()) fetchRoutes(from, now.to, now.mode)
+                else listOfNotNull(fetchVia(from, via, now.to, now.mode))
+                if (found.isEmpty()) error = "No route found"
+                else sessions = sessions.change<Session.Planning> {
+                    it.copy(from = from, routes = found, chosen = 0, stops = via)
                 }
             } finally {
-                sessions = sessions.change<Session.Navigating> { it.copy(rerouting = false) }
+                // One that was replaced leaves this to the request that replaced it.
+                if (coroutineContext.isActive) {
+                    sessions = sessions.change<Session.Navigating> { it.copy(rerouting = false) }
+                }
             }
         }
     }
+
+    /** Goes to [stop] first, and then on as before. */
+    fun addStop(stop: Place, from: LatLon) = reroute(from, listOf(stop) + stops.filter { it != stop })
+
+    fun removeStop(stop: Place, from: LatLon) = reroute(from, stops - stop)
+
+    /** Forgets the stops that lie behind, [along] metres down the route. */
+    fun reached(along: Double) {
+        val ahead = routes.getOrNull(selectedRoute)?.stops?.count { it > along + AT_STOP } ?: return
+        if (ahead < stops.size) {
+            sessions = sessions.change<Session.Planning> { it.copy(stops = it.stops.takeLast(ahead)) }
+        }
+    }
+
+    /** The quickest way from stop to stop, or null if a part of it can't be found. */
+    private suspend fun fetchVia(from: LatLon, via: List<Place>, to: Place, mode: String): Route? {
+        var at = from
+        val legs = (via + to).map { next ->
+            val leg = fetchRoutes(at, next, mode).firstOrNull() ?: return null
+            at = next.location
+            leg
+        }
+        return joined(legs, via.map { it.name })
+    }
+
+    /** Places matching [text], for a stop to add on the way. */
+    suspend fun lookUp(text: String, near: LatLon?): List<Place> =
+        Coordinates.read(text)?.let { listOf(Coordinates.place(it)) } ?: apple.search(text, near, 12)
 
     fun startNavigation() {
         error = null
@@ -266,6 +306,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (rerouting) request?.cancel()
         if (navigating) sessions = sessions.back()
         error = null
+        // The stops were for the journey that is over.
+        planning?.takeIf { it.stops.isNotEmpty() }?.let { plan(it.from, it.to, it.mode) }
     }
 
     val canGoBack get() = sessions.stack.isNotEmpty()
@@ -335,5 +377,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         /** Milliseconds that directions are waited for when they can be worked out on the phone. */
         const val PATIENCE = 9_000L
+        /** Metres short of a stop from which it counts as reached. */
+        const val AT_STOP = 50.0
     }
 }
