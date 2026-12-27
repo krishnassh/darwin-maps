@@ -6,7 +6,7 @@ An unofficial client of Apple Maps for Android, works by scraping [maps.apple.co
 
 it does not require any kind of api key from apple.
 
-#### Light
+### Screenshots
 
 <p>
   <img src="docs/screenshots/light/01-home.jpg" width="23%" alt="Home, light">
@@ -20,8 +20,6 @@ it does not require any kind of api key from apple.
   <img src="docs/screenshots/light/12-map-modes.jpg" width="23%" alt="Map modes, light">
   <img src="docs/screenshots/light/15-look-around.jpg" width="23%" alt="Look around, light">
 </p>
-
-#### Dark
 
 <p>
   <img src="docs/screenshots/dark/01-home.jpg" width="23%" alt="Home, dark">
