@@ -94,7 +94,7 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     // Liquid glass.
     implementation("io.github.kyant0:backdrop:2.0.2")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
 }
