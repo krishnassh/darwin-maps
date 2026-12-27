@@ -1,10 +1,10 @@
-# The nightly app, signed with the release key. Only for code already pushed to these
-# branches: never add a pull request trigger here.
+# The nightly app, signed with the release key. Only for code already on main:
+# never add a pull request trigger here.
 name: Nightly
 
 on:
   push:
-    branches: [main, offline-navigation]
+    branches: [main]
 
 permissions:
   contents: read
