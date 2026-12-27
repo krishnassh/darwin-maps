@@ -641,6 +641,14 @@ class MapController(private val context: Context) {
             tilt = if (flat) 0.0 else PositionController.tilt(shownZoom, density), lower = view.height * 0.2)
     }
 
+    /** Shows the whole of what is ahead, leaving the zoom to come back to as it was. */
+    fun overview(ahead: List<LatLon>) {
+        following = false
+        // Not moved by hand, so the zoom seen now is not one that was chosen.
+        dragged = false
+        fit(ahead)
+    }
+
     fun stopFollowing() {
         glide?.cancel()
         glide = null

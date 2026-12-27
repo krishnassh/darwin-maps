@@ -486,8 +486,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 onOverview = { along ->
                     overview = true
                     model.following = false
-                    map.following = false
-                    map.fit(route.points.filter { it.offset >= along }.map { LatLon(it.lat, it.lng) })
+                    map.overview(route.points.filter { it.offset >= along }.map { LatLon(it.lat, it.lng) })
                 },
                 onAddStop = { page = "stop" },
                 onRemoveStop = { stop -> fromHere { model.removeStop(stop, it) } },
