@@ -81,6 +81,7 @@ private val TRAVEL = listOf("driving" to "Driving", "walking" to "Walking", "cyc
 @Composable
 fun PreferencesPage(library: Library, onSettings: () -> Unit, onAbout: () -> Unit, onClose: () -> Unit) =
     Page("Preferences", onClose) {
+        item { NightlyNote() }
         item { Label("Preferred Type of Travel") }
         item {
             Group {
