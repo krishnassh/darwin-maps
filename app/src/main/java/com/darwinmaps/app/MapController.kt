@@ -675,15 +675,23 @@ class MapController(private val context: Context) {
                 BLUE or (0xb0 shl 24), BLUE, android.graphics.Shader.TileMode.CLAMP)
             canvas.drawArc(0f, 0f, 80f, 80f, -120f, 60f, true, paint)
         }
-        else -> sketch(44, 44) { canvas, paint ->
+        // The position during navigation: a white arrow on a blue disc with a white rim.
+        else -> sketch(50, 50) { canvas, paint ->
+            paint.setShadowLayer(3f, 0f, 1f, 0x55000000)
             paint.color = Color.WHITE
-            canvas.drawCircle(22f, 22f, 20f, paint)
+            canvas.drawCircle(25f, 25f, 22f, paint)
+            paint.clearShadowLayer()
             paint.color = BLUE or OPAQUE
+            canvas.drawCircle(25f, 25f, 19f, paint)
+            paint.color = Color.WHITE
+            paint.style = Paint.Style.FILL_AND_STROKE
+            paint.strokeWidth = 2.5f
+            paint.strokeJoin = Paint.Join.ROUND
             canvas.drawPath(Path().apply {
-                moveTo(22f, 9f)
-                lineTo(32f, 33f)
-                lineTo(22f, 27f)
-                lineTo(12f, 33f)
+                moveTo(25f, 13f)
+                lineTo(34f, 34f)
+                lineTo(25f, 29f)
+                lineTo(16f, 34f)
                 close()
             }, paint)
         }
