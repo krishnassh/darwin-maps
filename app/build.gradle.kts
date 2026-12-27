@@ -23,7 +23,6 @@ android {
         versionCode = 4
         versionName = "0.0.4"
         manifestPlaceholders["appName"] = "Darwin Maps"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
     }
 
@@ -52,6 +51,16 @@ android {
             applicationIdSuffix = ".nightly"
             manifestPlaceholders["appName"] = "Darwin Maps Nightly"
             matchingFallbacks += "release"
+        }
+    }
+
+    // One APK per architecture, plus a universal one that runs on all of them.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = true
         }
     }
 
