@@ -168,6 +168,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Opens a place named on another's page, which doesn't say where it is. */
+    fun openNearby(other: Nearby) = start {
+        val found = apple.place(other.id, imperial())
+        val at = found?.coordinates?.let(Coordinates::read)
+            ?: throw MapsException("Apple Maps has nothing on this place right now")
+        select(Place(other.id, other.name, found.location.joinToString(", "), at, other.icon.ifEmpty { found.icon }))
+    }
+
     /** Fetches what there is to say about a place. Without it the card shows the basics. */
     private fun describe(place: Place) {
         detailing?.cancel()

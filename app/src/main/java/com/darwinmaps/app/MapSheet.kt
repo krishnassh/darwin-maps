@@ -166,7 +166,12 @@ private class Edges(val side: Float, val top: Float, val bottom: Float, val roun
  * the edges of the screen, turning from glass to solid. [width] is unset to fill the screen.
  */
 @Composable
-fun MapSheet(state: SheetState, bottom: Dp, width: Dp, content: @Composable ColumnScope.() -> Unit) {
+fun MapSheet(
+    state: SheetState, bottom: Dp, width: Dp,
+    /** How far up any sheet may come. What is on it is laid out in this much, however low it stops. */
+    room: Dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val glass = glassTint()
     val solid = page()
     val cover = glassCover()
@@ -215,7 +220,7 @@ fun MapSheet(state: SheetState, bottom: Dp, width: Dp, content: @Composable Colu
             },
         ) {
             Column(
-                Modifier.fillMaxWidth().height(with(density) { maxOf(state.of(Stop.Full).toDp(), 1.dp) }.coerceAtMost(tall))
+                Modifier.fillMaxWidth().height(room.coerceIn(1.dp, maxOf(tall, 1.dp)))
                     .offset { IntOffset(0, (tall.toPx() - state.height).roundToInt()) }
                     .nestedScroll(state.scrolling)
                     .draggable(

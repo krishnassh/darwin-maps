@@ -51,7 +51,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.darwinmaps.app.lookaround.LookAroundViewer
 import com.darwinmaps.app.lookaround.Panorama
 import com.darwinmaps.app.lookaround.lookAround
+import com.darwinmaps.app.map.Area
 import java.io.IOException
+import kotlin.math.cos
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -233,9 +235,16 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     val stops = with(density) {
         val full = window.height - (over + 10.dp).toPx()
         val low = (if (showing == Showing.Home) 70.dp else 74.dp) + under
+        // No higher than what is on it, or there would be nothing but room under it.
+        fun upTo(middle: Float): Map<Stop, Float> {
+            val tall = if (fitted == 0 || showing == Showing.Home && (searching || places.isNotEmpty())) full
+                else minOf(fitted.toFloat(), full)
+            val stops = mapOf(Stop.Low to low.toPx(), Stop.Middle to middle)
+            return if (tall > middle + 1) stops + (Stop.Full to tall) else stops
+        }
         when (showing) {
-            Showing.Home -> mapOf(Stop.Low to low.toPx(), Stop.Middle to window.height * 0.47f, Stop.Full to full)
-            Showing.Place -> mapOf(Stop.Low to low.toPx(), Stop.Middle to window.height * 0.5f, Stop.Full to full)
+            Showing.Home -> upTo(window.height * 0.47f)
+            Showing.Place -> upTo(window.height * 0.5f)
             Showing.Directions -> mapOf(Stop.Low to low.toPx(), Stop.Middle to minOf(fitted + under.toPx() - 14.dp.toPx(), full))
             Showing.Modes -> mapOf(Stop.Middle to minOf(fitted + under.toPx() - 14.dp.toPx(), full))
         }
@@ -342,6 +351,8 @@ fun MapScreen(model: MapViewModel = viewModel()) {
 
     var page by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<Place?>(null) }
+    // What the offline maps page offers to download as it opens.
+    var around by remember { mutableStateOf<Area?>(null) }
     fun edit(place: Place) {
         editing = place
         page = "edit"
@@ -439,9 +450,11 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 .also { if (!library.isFavourite(it)) library.toggleFavourite(it) })
         }
         override fun edit(place: Place) = edit(place)
-        override fun offline() { page = "offline" }
+        override fun offline() {
+            around = null
+            page = "offline"
+        }
         override fun preferences() { page = "preferences" }
-        override fun about() { page = "about" }
     }
 
     BackHandler(enabled = modes || searching || model.canGoBack || sheet.stop == Stop.Full) {
@@ -564,7 +577,8 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 }
             }
 
-            MapSheet(sheet, under, if (wide) SIDEBAR else Dp.Unspecified) {
+            val room = with(density) { window.height.toDp() } - over - 10.dp
+            MapSheet(sheet, under, if (wide) SIDEBAR else Dp.Unspecified, room) {
                 key(showing) {
                     @Composable
                     fun fitting(content: @Composable ColumnScope.() -> Unit) = Column(
@@ -591,7 +605,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                                 }
                             },
                             suggestions = model.suggestions, results = places, from = map.userLocation(),
-                            bottom = under, act = act,
+                            bottom = under, act = act, onHeight = { fitted = it },
                         )
                         Showing.Place -> selected?.let { place ->
                             PlaceCard(
@@ -600,9 +614,18 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                                 distance = map.userLocation()
                                     ?.let { formatDistance(distanceMeters(it, place.location), imperial()) },
                                 mode = library.travelMode, seconds = model.seconds, bottom = under,
+                                pinned = library.isFavourite(place),
                                 onDirections = { locate { model.directions(place, it) } },
+                                onDownload = {
+                                    around = areaAround(place)
+                                    page = "offline"
+                                },
+                                onPin = { library.toggleFavourite(place) },
                                 onShare = { share(place.name, link(place)) },
                                 onClose = { if (places.isEmpty()) model.clear() else model.deselect() },
+                                onLink = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
+                                onNearby = model::openNearby,
+                                onHeight = { fitted = it },
                             )
                         }
                         Showing.Directions -> destination?.let { to ->
@@ -658,12 +681,18 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                     }.padding(bottom = under),
                 contentAlignment = Alignment.Center,
             ) {
-                PlaceBar(library.isFavourite(selected), { library.toggleFavourite(selected) }, listOf(
-                    Choice("Edit", Icons.Edit) { edit(selected) },
-                    Choice("Set as Home", Icons.Home) { library.saveHome(selected) },
-                    Choice("Set as Work", Icons.Work) { library.saveWork(selected) },
-                    Choice("Share", Icons.Share) { share(selected.name, link(selected)) },
-                ))
+                PlaceBar(
+                    library.isFavourite(selected), { library.toggleFavourite(selected) },
+                    add = listOfNotNull(
+                        if (library.isFavourite(selected)) null
+                        else Choice("Add to Places", Icons.Star) { library.toggleFavourite(selected) },
+                        Choice("Set as Home", Icons.Home) { library.saveHome(selected) },
+                        Choice("Set as Work", Icons.Work) { library.saveWork(selected) },
+                    ),
+                    choices = listOf(
+                        Choice("Edit", Icons.Edit) { edit(selected) },
+                        Choice("Share", Icons.Share) { share(selected.name, link(selected)) },
+                    ))
             }
         }
 
@@ -738,7 +767,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 onDownload = {
                     // Without it the download goes on all the same, only without telling.
                     if (Build.VERSION.SDK_INT >= 33) askNotices.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }, onClose = close)
+                }, onClose = close, picked = around)
             "edit" -> editing?.let { place ->
                 EditPage(
                     place,
@@ -775,6 +804,16 @@ fun MapScreen(model: MapViewModel = viewModel()) {
 // What comes over the map drops in and fades out.
 private val appear = fadeIn() + slideInVertically(spring(dampingRatio = 0.8f)) { -it / 2 }
 private val vanish = fadeOut() + slideOutVertically { -it / 2 }
+
+/** Some ten kilometres around a place, to keep for when there is no connection. */
+private fun areaAround(place: Place): Area {
+    val (lat, lon) = place.location
+    val up = 0.045
+    val aside = up / cos(Math.toRadians(lat)).coerceAtLeast(0.1)
+    return Area(
+        "around:${place.location}", place.name, "The area around it",
+        com.darwinmaps.app.map.Box(lat - up, (lon - aside + 540) % 360 - 180, lat + up, (lon + aside + 540) % 360 - 180))
+}
 
 private fun locationEnabled(context: Context): Boolean {
     val manager = context.getSystemService(LocationManager::class.java) ?: return false

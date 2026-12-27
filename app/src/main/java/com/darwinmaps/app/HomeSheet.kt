@@ -17,6 +17,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -51,7 +54,6 @@ interface HomeActions {
     fun edit(place: Place)
     fun offline()
     fun preferences()
-    fun about()
 }
 
 /** The search field and, under it, the user's places, what is being looked for or what was found. */
@@ -69,9 +71,17 @@ fun ColumnScope.HomeSheet(
     from: LatLon?,
     bottom: Dp,
     act: HomeActions,
+    /** How tall the sheet has to be to show all of it while browsing, in pixels. */
+    onHeight: (Int) -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(searching) { if (searching) runCatching { focus.requestFocus() } }
+    LaunchedEffect(searching) {
+        try {
+            if (searching) focus.requestFocus()
+        } catch (e: IllegalStateException) {
+            // The field is not on the screen yet: a tap will bring the keyboard.
+        }
+    }
     val solid = searching || results.isNotEmpty()
     // The sheet shows its handle only once it is up. The low bar has one too.
     Box(
@@ -112,7 +122,12 @@ fun ColumnScope.HomeSheet(
         ) { Icon(Icons.Account, "Preferences", color = secondaryInk(), size = 32.dp) }
     }
     Spacer(Modifier.height(26.dp))
-    Box(Modifier.weight(1f).then(if (searching) Modifier.imePadding() else Modifier)) {
+    var above by remember { mutableIntStateOf(0) }
+    var listed by remember { mutableIntStateOf(0) }
+    val browsing = !searching && results.isEmpty()
+    LaunchedEffect(browsing, above, listed) { if (browsing && listed > 0) onHeight(above + listed) }
+    Box(Modifier.weight(1f).onPlaced { above = it.positionInParent().y.toInt() }
+        .then(if (searching) Modifier.imePadding() else Modifier)) {
         when {
             searching -> Finding(library, query, suggestions, from, bottom, act)
             results.isNotEmpty() -> SheetList(PaddingValues(16.dp, 8.dp, 16.dp, bottom + 16.dp)) {
@@ -125,18 +140,18 @@ fun ColumnScope.HomeSheet(
                     }
                 }
             }
-            else -> Browse(library, from, bottom, act)
+            else -> Browse(library, from, bottom, act) { listed = it }
         }
     }
 }
 
 /** A list on the sheet, which is back at its top once the sheet is no longer all the way up. */
 @Composable
-private fun SheetList(padding: PaddingValues, content: LazyListScope.() -> Unit) {
+private fun SheetList(padding: PaddingValues, modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
     val list = rememberLazyListState()
     val stop = LocalSheet.current?.stop
     LaunchedEffect(stop) { if (stop != Stop.Full) list.animateScrollToItem(0) }
-    LazyColumn(Modifier.fadeTop { list.canScrollBackward }, list, padding, content = content)
+    LazyColumn(modifier.fadeTop { list.canScrollBackward }, list, padding, content = content)
 }
 
 @Composable
@@ -179,8 +194,8 @@ private fun Finding(
 }
 
 @Composable
-private fun Browse(library: Library, from: LatLon?, bottom: Dp, act: HomeActions) {
-    SheetList(PaddingValues(bottom = bottom + 16.dp)) {
+private fun Browse(library: Library, from: LatLon?, bottom: Dp, act: HomeActions, onHeight: (Int) -> Unit) {
+    SheetList(PaddingValues(bottom = bottom + 16.dp), Modifier.onSizeChanged { onHeight(it.height) }) {
         item {
             Heading("Places", Modifier.padding(start = SHEET_MARGIN + 4.dp).offset(y = (-6).dp), act::allPlaces)
             Row(
@@ -225,8 +240,6 @@ private fun Browse(library: Library, from: LatLon?, bottom: Dp, act: HomeActions
                 Divider(18.dp)
                 action(Icons.Settings, "Preferences", act::preferences)
             }
-            Text("Terms & Conditions", Modifier.fillMaxWidth().pressable(act::about).padding(18.dp),
-                secondaryInk(), 13.sp, align = TextAlign.Center)
         }
     }
 }
