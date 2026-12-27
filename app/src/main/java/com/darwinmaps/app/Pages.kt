@@ -186,8 +186,10 @@ private fun LicensePage(context: Context, license: License, onClose: () -> Unit)
         license.files.flatMap { file ->
             context.assets.open(file).bufferedReader().use { it.readText() }.split("\n\n")
         }.filter { it.isNotBlank() }
+            // The files are wrapped for a wider page than a phone's.
+            .map { paragraph -> paragraph.trim().lines().joinToString(" ") { it.trim() } }
     }
     Page(license.what, onClose, tall = true) {
-        items(paragraphs.size) { Text(paragraphs[it].trimEnd(), Modifier.padding(horizontal = 6.dp, vertical = 6.dp), size = 13.sp) }
+        items(paragraphs.size) { Text(paragraphs[it], Modifier.padding(horizontal = 6.dp, vertical = 6.dp), size = 13.sp) }
     }
 }

@@ -259,6 +259,7 @@ class AppleMaps(
         private const val KIND = 6
         private const val COLOR = 82
         private const val RANK = 89
+        private val RANKED = Regex("(?<![0-9])$RANK:[0-9]+")
         /** The colour that Apple gives to each kind of place, as seen on places that have both. */
         private val COLORS = mapOf(
             1 to setOf(8, 14, 17, 20, 22, 101, 102, 103, 112, 120, 159, 171, 226, 285, 289, 314, 320, 335, 368, 374),
@@ -441,7 +442,9 @@ class AppleMaps(
                 if (rating == null) "" else "★ %.1f (%,d)".format(java.util.Locale.US,
                     rating.optDouble("score"), rating.optInt("numRatingsUsedForScore"))
             }
-            return Nearby(id, name, entry.at("poiIcon")?.let(::iconName).orEmpty(), note)
+            // At a lesser rank the icon service draws only a dot.
+            val icon = entry.at("poiIcon")?.let(::iconName).orEmpty().replace(RANKED, "$RANK:2")
+            return Nearby(id, name, icon, note)
         }
 
         /** The picture at about the size asked for, where Apple offers to make one. */
