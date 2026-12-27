@@ -2,6 +2,8 @@ package com.darwinmaps.app
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,16 @@ object Icons {
     val UTurn by icon("uturn", "M251.5-131.5Q240-143 240-160v-440q0-100 70-170t170-70q100 0 170 70t70 170v168l36-36q11-11 28-11t28 11q11 11 11 28t-11 28L708-308q-6 6-13 8.5t-15 2.5q-8 0-15-2.5t-13-8.5L548-412q-11-11-11-28t11-28q11-11 28-11t28 11l36 36v-168q0-66-47-113t-113-47q-66 0-113 47t-47 113v440q0 17-11.5 28.5T280-120q-17 0-28.5-11.5Z")
     val Ramp by icon("ramp", "M451.5-131.5Q440-143 440-160v-212q-28 38-63.5 72T296-235q-16 11-34.5 10T229-240q-11-11-7.5-27.5T240-294q63-42 131.5-119.5T440-600v-87l-36 35q-11 11-28 11t-28-11q-12-12-11.5-28.5T348-708l104-104q6-6 13-8.5t15-2.5q8 0 15 2.5t13 8.5l104 104q11 11 11 28t-11 28q-12 12-28.5 12T556-651l-36-36v527q0 17-11.5 28.5T480-120q-17 0-28.5-11.5Z")
     val Fork by icon("fork", "M371.5-131.5Q360-143 360-160v-527l-36 35q-11 11-28 11t-28-11q-12-12-11.5-28.5T268-708l104-104q12-12 28-12t28 12l104 104q12 12 11.5 28T532-652q-12 12-28 12.5T476-651l-36-36v261q35-31 79-44.5t88-13.5q11 0 21 1t19 3l-35-36q-11-11-11-28t11-28q12-12 28.5-11.5T668-572l104 104q12 12 12 28t-12 28L668-308q-11 11-28 11t-28-11q-12-12-12-28.5t11-27.5l36-36q-11-2-22-3.5t-22-1.5q-54 0-99.5 30.5T440-280v120q0 17-11.5 28.5T400-120q-17 0-28.5-11.5Z")
+    /** A way out of a ring, to where the route begins. */
+    val Proceed by lazy {
+        val line = SolidColor(Color.Black)
+        ImageVector.Builder("proceed", 24.dp, 24.dp, 24f, 24f)
+            .addPath(addPathNodes("M16,6a8.5,8.5 0,1 0,0 12"), stroke = line, strokeLineWidth = 1.2f)
+            .addPath(addPathNodes("M7.800,12a2.200,2.200 0,1 0,4.400 0a2.200,2.200 0,1 0,-4.400 0z"), fill = line)
+            .addPath(addPathNodes("M12.5,12h8M17,7.500l5,4.500l-5,4.500"), stroke = line, strokeLineWidth = 2.4f,
+                strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+            .build()
+    }
     /** The needle of a compass, which points north. */
     val Compass by lazy {
         ImageVector.Builder("compass", 24.dp, 24.dp, 24f, 24f)

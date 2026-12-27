@@ -231,10 +231,10 @@ fun MapScreen(model: MapViewModel = viewModel()) {
         }
     }
 
-    LaunchedEffect(places, selected, destination) {
+    LaunchedEffect(places, selected, destination, model.stops) {
         map.showPlaces(
             when {
-                destination != null -> listOf(destination)
+                destination != null -> model.stops + destination
                 places.isNotEmpty() -> places
                 else -> listOfNotNull(selected)
             }, destination ?: selected)
@@ -305,6 +305,12 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             last.fix = null
             map.stopFollowing()
         }
+    }
+
+    /** Does something that starts from where the phone is now, or was on the route. */
+    fun fromHere(then: (LatLon) -> Unit) = currentLocation(context) { here ->
+        val from = here ?: last.fix?.let { LatLon(it.lat, it.lng) }
+        if (from != null && model.navigating) then(from)
     }
 
     var page by rememberSaveable { mutableStateOf("") }
@@ -450,9 +456,11 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             AndroidView(factory = { map.view }, modifier = Modifier.fillMaxSize())
         }
 
-        if (navigating && route != null) {
+        if (navigating && route != null && destination != null) {
             NavigationOverlay(
                 route = route,
+                to = destination,
+                stops = model.stops,
                 mode = model.mode,
                 imperial = imperial(),
                 following = model.following,
@@ -462,9 +470,11 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                 tilted = map.tilted,
                 onTilt = map::toggleTilt,
                 spoken = library.spoken,
+                onSpoken = { library.spoken = it },
                 onFix = { fix ->
                     last.fix = fix
                     map.navigate(fix, model.mode)
+                    fix.along?.let(model::reached)
                     val now = SystemClock.elapsedRealtime()
                     if (fix.offRoute && !model.rerouting && now - last.reroutedAt > 5_000) {
                         last.reroutedAt = now
@@ -473,17 +483,14 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                         }
                     }
                 },
-                onRecenter = {
-                    overview = false
-                    model.following = true
-                },
                 onOverview = { along ->
                     overview = true
                     model.following = false
                     map.following = false
                     map.fit(route.points.filter { it.offset >= along }.map { LatLon(it.lat, it.lng) })
                 },
-                onSteps = { page = "steps" },
+                onAddStop = { page = "stop" },
+                onRemoveStop = { stop -> fromHere { model.removeStop(stop, it) } },
                 onEnd = model::endNavigation,
             )
         } else {
@@ -725,6 +732,13 @@ fun MapScreen(model: MapViewModel = viewModel()) {
                     onClose = close)
             }
             "about" -> AboutPage(context, close) { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
+            "stop" -> if (navigating) AddStopPage(
+                library, last.fix?.let { LatLon(it.lat, it.lng) } ?: here, model::lookUp,
+                onAdd = { stop ->
+                    focus.clearFocus()
+                    page = ""
+                    fromHere { model.addStop(stop, it) }
+                }, onClose = close)
             "steps" -> if (route != null && destination != null) StepsPage(route, destination, imperial(), close)
         } }
     } }
