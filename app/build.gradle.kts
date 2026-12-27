@@ -21,7 +21,7 @@ android {
         targetSdk = 36
         // Written out, so that F-Droid can read them. Raise both before tagging a release.
         versionCode = 4
-        versionName = "0.1.0"
+        versionName = "0.0.4"
         manifestPlaceholders["appName"] = "Darwin Maps"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
