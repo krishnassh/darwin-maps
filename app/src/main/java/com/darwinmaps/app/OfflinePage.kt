@@ -49,7 +49,7 @@ fun OfflinePage(
             failed = true
         }
     }
-    Page("Offline Maps", onClose) {
+    Page("Offline Maps", onClose, tall = true) {
         val area = chosen
         if (area != null) item(key = "choice") {
             Choosing(area, maps, { chosen = null }) { detail, night ->
