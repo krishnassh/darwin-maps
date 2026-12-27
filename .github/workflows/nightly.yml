@@ -49,6 +49,7 @@ jobs:
           trap 'rm -f "$KEYSTORE"' EXIT
           base64 -d <<< "$KEYSTORE_BASE64" > "$KEYSTORE"
           gradle assembleNightly
+          cp app/build/outputs/apk/nightly/app-nightly.apk darwin-maps-nightly.apk
 
       - name: Show what was built
         run: |
@@ -59,6 +60,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: darwin-maps-nightly
-          path: app/build/outputs/apk/nightly/app-nightly.apk
+          # The APK itself, not a zip with it inside. It goes by the file's name.
+          path: darwin-maps-nightly.apk
+          archive: false
           if-no-files-found: error

@@ -50,7 +50,6 @@ android {
         create("nightly") {
             initWith(getByName("release"))
             applicationIdSuffix = ".nightly"
-            versionNameSuffix = "-nightly"
             manifestPlaceholders["appName"] = "Darwin Maps Nightly"
             matchingFallbacks += "release"
         }
@@ -77,7 +76,10 @@ android {
 
 androidComponents {
     onVariants(selector().withBuildType("nightly")) { variant ->
-        nightlyVersionCode?.let { code -> variant.outputs.forEach { it.versionCode.set(code) } }
+        variant.outputs.forEach { output ->
+            output.versionName.set("nightly")
+            nightlyVersionCode?.let(output.versionCode::set)
+        }
     }
 }
 
