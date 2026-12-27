@@ -94,14 +94,14 @@ bool Map::tile(Key key, const uint8_t* data, size_t size) {
     Loaded l;
     l.tile = decode(data, size, key, s);
     if (!l.tile) return false;
-    const size_t corners = s.corners.size() * sizeof(AreaCorner), indices = s.indices.size() * 4, segments = s.segments.size() * sizeof(Segment);
-    if (corners + segments) {
-        l.buffer = gpu.buffer(corners + indices + segments, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    const size_t cornerBytes = s.corners.size() * sizeof(AreaCorner), indexBytes = s.indices.size() * 4, segmentBytes = s.segments.size() * sizeof(Segment);
+    if (cornerBytes + segmentBytes) {
+        l.buffer = gpu.buffer(cornerBytes + indexBytes + segmentBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
         if (!l.buffer.data) return false;
-        memcpy(l.buffer.data, s.corners.data(), corners);
-        memcpy(l.buffer.data + corners, s.indices.data(), indices);
-        memcpy(l.buffer.data + corners + indices, s.segments.data(), segments);
-        l.indices = corners; l.segments = corners + indices; l.count = uint32_t(s.indices.size());
+        memcpy(l.buffer.data, s.corners.data(), cornerBytes);
+        memcpy(l.buffer.data + cornerBytes, s.indices.data(), indexBytes);
+        memcpy(l.buffer.data + cornerBytes + indexBytes, s.segments.data(), segmentBytes);
+        l.indices = cornerBytes; l.segments = cornerBytes + indexBytes; l.count = uint32_t(s.indices.size());
     }
     {
         std::lock_guard g(tileLock);
@@ -327,8 +327,8 @@ void Map::edges(const std::vector<Shown>& list, uint32_t pass, float by) {
         if (tile.runs.empty()) continue;
         Push p = at(s.id, 0);
         for (int c = 0; c < 4; c++) {
-            p.matrix[4 * c] += p.matrix[4 * c + 3] * 2 * by / camera.width;
-            p.matrix[4 * c + 1] += p.matrix[4 * c + 3] * 2 * by / camera.height;
+            p.matrix[4 * c] += p.matrix[4 * c + 3] * 2 * by / float(camera.width);
+            p.matrix[4 * c + 1] += p.matrix[4 * c + 3] * 2 * by / float(camera.height);
         }
         p.base = s.lines; p.pass = pass;
         gpu.push(p);
@@ -504,7 +504,7 @@ bool Map::frame(float seconds) {
         atlas.add(picture);
         if (atlas.age != before) { corners.clear(); fading = true; }
         const Point p = camera.project(m.x + std::rint(camera.x - m.x), m.y);
-        Names::quad(*picture, p.x, p.y - (m.foot ? picture->height / 2.f : 0), picture->width, picture->height, 1, corners,
+        Names::quad(*picture, p.x, p.y - (m.foot ? float(picture->height) / 2 : 0), float(picture->width), float(picture->height), 1, corners,
             m.turns ? float(m.bearing - camera.bearing) : 0);
     }
     if (stamps.size() > 300) stamps.clear();

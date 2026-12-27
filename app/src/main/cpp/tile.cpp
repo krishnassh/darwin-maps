@@ -161,7 +161,7 @@ struct Reader {
                 l.width = zoom < 15 ? .35f : zoom < 17 ? .6f : .8f;
                 // Not see-through, as the pieces of a line lie over each other.
                 l.casing = key.dark ? rgba(0x4a5070) : s.color(9) | 0xff000000;
-                l.casingWidth = wallWidth(zoom);
+                l.casingWidth = wallWidth(float(zoom));
                 edge.push_back(l);
             });
             std::sort(edge.begin(), edge.end(), [](auto& a, auto& b) { return a.zoom < b.zoom; });
@@ -185,7 +185,7 @@ struct Reader {
             const uint32_t raw = b.get<uint32_t>(from + 4 * (base + i));
             const int x = px(raw), y = py(raw);
             // Which sides of the tile it is beyond.
-            outside[i - low] = (x < 0) | (y < 0) << 1 | (x > EXTENT) << 2 | (y > EXTENT) << 3;
+            outside[i - low] = uint8_t((x < 0) | (y < 0) << 1 | (x > EXTENT) << 2 | (y > EXTENT) << 3);
             out.corners.push_back({int16_t(x), int16_t(y), uint16_t(style), 0});
         }
         for (int64_t i = first; i < first + count; i += 3) {
@@ -375,7 +375,7 @@ struct Reader {
         for (uint32_t c = 0; c < n; c++) {
             const int64_t at = curves.start(1) + 16 * int64_t(c);
             for (int step = c ? 1 : 0; step <= 6; step++) {
-                const float s = step / 6.f, u = 1 - s;
+                const float s = float(step) / 6, u = 1 - s;
                 const float w[4] = {u * u * u, 3 * u * u * s, 3 * u * s * s, s * s * s};
                 float x = 0, y = 0;
                 for (int k = 0; k < 4; k++) { x += w[k] * nx(at + 4 * k); y += w[k] * ny(at + 4 * k); }

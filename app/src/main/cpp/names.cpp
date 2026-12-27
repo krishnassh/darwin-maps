@@ -26,7 +26,7 @@ void outline(Sprite& s) {
         l = std::min(l, x); r = std::max(r, x); t = std::min(t, y); b = std::max(b, y);
     }
     if (r < 0) { l = t = 0; r = s.width - 1; b = s.height - 1; }
-    s.cx = (l + r + 1) / 2.f; s.cy = (t + b + 1) / 2.f;
+    s.cx = float(l + r + 1) / 2; s.cy = float(t + b + 1) / 2;
     s.across = float(std::max(r - l, b - t) + 1);
     const int in = int(s.across * .12f);
     s.square = l + in < s.width && t + in < s.height && alpha(l + in, t + in) > 200;
@@ -100,8 +100,9 @@ std::vector<Item> Placer::place(const std::vector<Source>& sources, const Camera
     std::vector<Candidate> all;
     // Names are cut off at the edge rather than popping up inside it.
     const float edge = 40 * camera.density, zoom = float(camera.zoom);
+    const float screenWidth = float(camera.width), screenHeight = float(camera.height);
     auto seen = [&](const Point& p, float over, float least) {
-        return p.x > -over && p.x < camera.width + over && p.y > -over && p.y < camera.height + over && p.scale > least;
+        return p.x > -over && p.x < screenWidth + over && p.y > -over && p.y < screenHeight + over && p.scale > least;
     };
     for (const Source& source : sources) {
         for (const Name& name : source.tile->names) {
@@ -238,7 +239,7 @@ std::shared_ptr<Painted> Placer::write(const Name& name, const Camera& camera) {
         p->width = std::max(p->width, wide(line));
         p->lines += line;
     }
-    p->height = count * p->size * 1.12f;
+    p->height = float(count) * p->size * 1.12f;
     name.painted = p;
     return p;
 }
@@ -260,9 +261,9 @@ Picture Placer::dot(float across, bool ring, bool dark) {
     made = std::make_shared<Sprite>();
     made->width = made->height = size;
     made->pixels.resize(size_t(size) * size * 4);
-    const float ink = dark ? 255 : 28, paper = dark ? 30 : 255, middle = (size - 1) / 2.f;
+    const float ink = dark ? 255 : 28, paper = dark ? 30 : 255, middle = float(size - 1) / 2;
     for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
-        const float away = std::hypot(x - middle, y - middle);
+        const float away = std::hypot(float(x) - middle, float(y) - middle);
         const float inside = std::clamp(r - away + .5f, 0.f, 1.f), whole = std::clamp(r + pale - away + .5f, 0.f, 1.f);
         const float hole = ring ? std::clamp(r * .5f - away + .5f, 0.f, 1.f) : 0;
         const float black = inside - hole;
@@ -290,9 +291,9 @@ Picture Placer::speck(Color color, float density, bool dark) {
     const float r = 1.6f * density, edge = r + .6f * density;
     const int size = made->width = made->height = int(std::ceil(edge * 2)) + 2;
     made->pixels.resize(size_t(size) * size * 4);
-    const float middle = (size - 1) / 2.f, rim = dark ? 22 : 255;
+    const float middle = float(size - 1) / 2, rim = dark ? 22 : 255;
     for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
-        const float away = std::hypot(x - middle, y - middle);
+        const float away = std::hypot(float(x) - middle, float(y) - middle);
         const float in = std::clamp(r - away + .5f, 0.f, 1.f), whole = std::clamp(edge - away + .5f, 0.f, 1.f) * (dark ? .7f : .55f);
         auto mixed = [&](int shift) { return float(color >> shift & 255) * in + rim * (1 - in); };
         put(&made->pixels[(size_t(y) * size + x) * 4], mixed(0), mixed(8), mixed(16), std::max(in, whole));
@@ -308,7 +309,7 @@ Picture Placer::flat(const std::string& icon, const Sprite& from, Color disc, fl
     auto& made = flats[icon + (dark ? "|n" : "|d") + std::to_string(disc)];
     if (made) return made;
     // The disc without its ring, in the picture that Apple sends.
-    const float R = from.width * 25.f / 82;
+    const float R = float(from.width) * 25 / 82;
     auto pixel = [&](float x, float y) {
         const int px = std::clamp(int(x), 0, from.width - 1), py = std::clamp(int(y), 0, from.height - 1);
         return &from.pixels[(size_t(py) * from.width + px) * 4];
@@ -317,13 +318,13 @@ Picture Placer::flat(const std::string& icon, const Sprite& from, Color disc, fl
     std::vector<float> sign(size_t(from.width) * from.height);
     float most = 0;
     for (int y = 0; y < from.height; y++) {
-        const float dy = y + .5f - from.cy;
+        const float dy = float(y) + .5f - from.cy;
         if (std::abs(dy) > R * .8f) continue;
         const float half = std::sqrt(R * R - dy * dy);
-        const uint8_t *a = pixel(from.cx - half * .9f, y), *b = pixel(from.cx + half * .9f, y);
+        const uint8_t *a = pixel(from.cx - half * .9f, float(y)), *b = pixel(from.cx + half * .9f, float(y));
         for (int x = 0; x < from.width; x++) {
-            if (std::hypot(x + .5f - from.cx, dy) > R * .82f) continue;
-            const uint8_t* p = pixel(x, y);
+            if (std::hypot(float(x) + .5f - from.cx, dy) > R * .82f) continue;
+            const uint8_t* p = pixel(float(x), float(y));
             float sum = 0;
             for (int c = 0; c < 3; c++) { const float d = p[c] - (a[c] + b[c]) / 2.f; sum += d * d; }
             most = std::max(most, sign[size_t(y) * from.width + x] = std::sqrt(sum));
@@ -333,21 +334,21 @@ Picture Placer::flat(const std::string& icon, const Sprite& from, Color disc, fl
     const float r = 8.25f * density, edge = r + (dark ? .75f * density : 0);
     const int size = made->width = made->height = int(std::ceil(edge * 2)) + 2;
     made->pixels.resize(size_t(size) * size * 4);
-    made->cx = made->cy = size / 2.f; made->across = 2 * r;
-    const float middle = size / 2.f, k = R / r, ink = dark ? 13 : 255, blue = dark ? 22 : 255;
+    made->cx = made->cy = float(size) / 2; made->across = 2 * r;
+    const float middle = float(size) / 2, k = R / r, ink = dark ? 13 : 255, blue = dark ? 22 : 255;
     auto at = [&](float x, float y) {
-        x = std::clamp(x - .5f, 0.f, from.width - 1.001f); y = std::clamp(y - .5f, 0.f, from.height - 1.001f);
+        x = std::clamp(x - .5f, 0.f, float(from.width) - 1.001f); y = std::clamp(y - .5f, 0.f, float(from.height) - 1.001f);
         const int l = int(x), t = int(y);
-        const float u = x - l, v = y - t;
+        const float u = x - float(l), v = y - float(t);
         const float* s = &sign[size_t(t) * from.width + l];
         return (s[0] * (1 - u) + s[1] * u) * (1 - v) + (s[from.width] * (1 - u) + s[from.width + 1] * u) * v;
     };
     for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
-        const float dx = x + .5f - middle, dy = y + .5f - middle, away = std::hypot(dx, dy);
+        const float dx = float(x) + .5f - middle, dy = float(y) + .5f - middle, away = std::hypot(dx, dy);
         const float in = std::clamp(r - away + .5f, 0.f, 1.f), whole = std::max(in, std::clamp(edge - away + .5f, 0.f, 1.f) * (dark ? .8f : 0));
         float cover = 0;
         if (most > 40) for (int i = 0; i < 9; i++)
-            cover += at(from.cx + (dx + (i % 3 - 1) / 3.f) * k, from.cy + (dy + (i / 3 - 1) / 3.f) * k) / most / 9;
+            cover += at(from.cx + (dx + float(i % 3 - 1) / 3) * k, from.cy + (dy + float(i / 3 - 1) / 3) * k) / most / 9;
         cover = std::clamp((cover - .08f) / .84f, 0.f, 1.f);
         // Past the disc's edge there is only the dark rim that it has by night.
         const float sheet = in * (1 - cover);
@@ -364,11 +365,12 @@ Picture Placer::pointer(float density, bool dark) {
     made = std::make_shared<Sprite>();
     const int w = made->width = int(15 * density) + 2, h = made->height = int(6 * density) + 2;
     made->pixels.resize(size_t(w) * h * 4);
-    const float ink = dark ? 150 : 148, head = 6 * density, middle = h / 2.f, end = w - 1.f;
+    const float ink = dark ? 150 : 148, head = 6 * density, middle = float(h) / 2, end = float(w) - 1;
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
         float cover = 0;
         for (int s = 0; s < 16; s++) {
-            const float px = x + (s % 4 + .5f) / 4, py = std::abs(y + (s / 4 + .5f) / 4 - middle), back = end - px;
+            const float px = float(x) + (float(s % 4) + .5f) / 4;
+            const float py = std::abs(float(y) + (float(s / 4) + .5f) / 4 - middle), back = end - px;
             cover += (back >= 0 && back <= head && py <= back / head * 2.7f * density) || (back > head * .8f && px >= 1 && py <= .8f * density) ? 1 / 16.f : 0;
         }
         uint8_t* p = &made->pixels[(size_t(y) * w + x) * 4];
@@ -390,7 +392,8 @@ bool Placer::shield(const Candidate& c, Item& item, const Camera& camera, Grid& 
     item.icon = host.picture(c.shield->icon, dark);
     if (!item.icon || !item.icon->width) return false;
     item.iconScale = camera.density / 2;
-    const float w = item.icon->width * item.iconScale / 2 + 14 * camera.density, h = item.icon->height * item.iconScale / 2 + 14 * camera.density;
+    const float w = float(item.icon->width) * item.iconScale / 2 + 14 * camera.density;
+    const float h = float(item.icon->height) * item.iconScale / 2 + 14 * camera.density;
     const Grid::Box box{c.at.x - w, c.at.y - h, c.at.x + w, c.at.y + h};
     if (!grid.free(box)) return false;
     grid.take(box);
@@ -471,7 +474,7 @@ bool Placer::along(const Candidate& c, Item& item, const Camera& camera, Grid& g
     std::vector<Grid::Box> boxes;
     float dx = 0, dy = 0;
     for (int i = 0; i <= steps; i++) {
-        const auto s = path.on(start + w * i / steps);
+        const auto s = path.on(start + w * float(i) / float(steps));
         // Writing can't be read round a sharp corner.
         if (i && dx * s.dx + dy * s.dy < .8f) return false;
         dx = s.dx; dy = s.dy;
@@ -538,8 +541,9 @@ bool Names::draw(const Camera& camera, float seconds, Atlas& atlas, std::vector<
                 turn = std::atan2(q.y - p.y, q.x - p.x) * 180 / float(M_PI);
             }
             // The solid part goes on the spot, whatever is around it.
-            const float ox = i.across > 0 ? (i.width / 2.f - i.cx) * k : 0, oy = i.across > 0 ? (i.height / 2.f - i.cy) * k : 0;
-            quad(i, p.x + ox, p.y + oy, i.width * k, i.height * k, s->alpha, out, turn);
+            const float iw = float(i.width), ih = float(i.height);
+            const float ox = i.across > 0 ? (iw / 2 - i.cx) * k : 0, oy = i.across > 0 ? (ih / 2 - i.cy) * k : 0;
+            quad(i, p.x + ox, p.y + oy, iw * k, ih * k, s->alpha, out, turn);
         }
         if (!ready(it.text)) continue;
         const float w = it.painted->width, h = it.painted->height, em = it.painted->size;
@@ -556,7 +560,7 @@ bool Names::draw(const Camera& camera, float seconds, Atlas& atlas, std::vector<
             case Side::LeftDown: x -= it.gap + w / 2; y += up; break;
             default: break;
         }
-        const float tw = it.text->width, th = it.text->height;
+        const float tw = float(it.text->width), th = float(it.text->height);
         // On whole pixels writing is sharpest.
         x = std::round(x - tw / 2) + tw / 2; y = std::round(y - th / 2) + th / 2;
         quad(*it.text, x, y, tw, th, s->alpha, out);
@@ -569,13 +573,14 @@ void Names::ribbon(const Shown& s, const Camera& camera, std::vector<Corner>& ou
     const Sprite& sprite = *s.item.text;
     const Path path(*s.item.name, s.item.source.id, camera);
     if (path.length <= 0) return;
-    const float w = sprite.width, half = sprite.height / 2.f, start = (path.length - w) / 2;
+    const float w = float(sprite.width), half = float(sprite.height) / 2, start = (path.length - w) / 2;
     const int steps = std::max(1, int(w / (8 * camera.density)));
-    const float v0 = float(sprite.y) / Atlas::HEIGHT, v1 = float(sprite.y + sprite.height) / Atlas::HEIGHT;
+    const float v0 = float(sprite.y) / float(Atlas::HEIGHT), v1 = float(sprite.y + sprite.height) / float(Atlas::HEIGHT);
     Corner a{}, b{};
     for (int i = 0; i <= steps; i++) {
-        const auto p = path.on(start + w * i / steps);
-        const float u = (sprite.x + float(sprite.width) * i / steps) / Atlas::WIDTH;
+        const float part = float(i) / float(steps);
+        const auto p = path.on(start + w * part);
+        const float u = (float(sprite.x) + float(sprite.width) * part) / float(Atlas::WIDTH);
         const Corner c{p.x + p.dy * half, p.y - p.dx * half, u, v0, s.alpha}, d{p.x - p.dy * half, p.y + p.dx * half, u, v1, s.alpha};
         if (i) out.insert(out.end(), {a, b, c, c, b, d});
         a = c; b = d;
