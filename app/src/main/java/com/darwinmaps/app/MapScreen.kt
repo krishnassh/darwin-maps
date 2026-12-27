@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -432,7 +433,18 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             picture?.asImageBitmap()
         }
     }
-    CompositionLocalProvider(LocalBehind provides behind, LocalIcons provides icons) { Box(Modifier.fillMaxSize()) {
+    // Pictures of the ground are dark, and what lies over them is too: light glass turns muddy on them, and the
+    // dark writing of the status bar is lost.
+    val overPictures = type == MapType.Satellite
+    LaunchedEffect(overPictures && page.isEmpty(), dark) {
+        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        val light = !dark && !(overPictures && page.isEmpty())
+        bars.isAppearanceLightStatusBars = light
+        bars.isAppearanceLightNavigationBars = light
+    }
+    CompositionLocalProvider(
+        LocalBehind provides behind, LocalIcons provides icons, LocalDark provides if (overPictures) true else null,
+    ) { Box(Modifier.fillMaxSize()) {
         // No keyboard padding: resizing the map under the keyboard makes it redraw.
         Box(Modifier.fillMaxSize().behindGlass(behind)) {
             AndroidView(factory = { map.view }, modifier = Modifier.fillMaxSize())
@@ -669,7 +681,8 @@ fun MapScreen(model: MapViewModel = viewModel()) {
 
         val close = { page = "" }
         val here = map.userLocation()
-        when (page) {
+        // Pages cover the map, and are light or dark as the phone is.
+        CompositionLocalProvider(LocalDark provides null) { when (page) {
             "places" -> PlacesPage(
                 "Places", listOfNotNull(library.home, library.work) + library.favourites,
                 "Places you add appear here. Press and hold on the map to choose any spot.",
@@ -713,7 +726,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
             }
             "about" -> AboutPage(context, close) { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
             "steps" -> if (route != null && destination != null) StepsPage(route, destination, imperial(), close)
-        }
+        } }
     } }
 }
 
