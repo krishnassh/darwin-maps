@@ -391,31 +391,52 @@ Paint areaPaint(const Style& style, int zoom, float part) {
     return paint;
 }
 
-/** Makes a road stand out for drivers: streets wider, main roads yellow, footpaths thin. */
-void forDriving(Paint& paint, int layer, bool night) {
+enum class Importance { Street, Main, Highway };
+
+/**
+ * How much a road matters to someone driving. The layers don't tell: a side street can be on the same one as an
+ * avenue. The colours do, by day in the fill, which is greyer the bigger the road, and by night in the casing.
+ */
+Importance importance(const Look& look, bool night) {
+    if (look.layer >= 6)
+        return Importance::Highway;
+    if (look.layer < 5)
+        return Importance::Street;
+    if (!night) {
+        const uint32_t green = look.fill >> 8 & 0xff;
+        return green >= 0xf0 ? Importance::Street : green > 0xd8 ? Importance::Main : Importance::Highway;
+    }
+    if (look.casing == rgba(0x2e3d51) || look.casing == rgba(0x26374b))
+        return Importance::Highway;
+    return look.casing == rgba(0x15151c, 0xc7) || look.casing == rgba(0x15151c, 0x54) ? Importance::Main
+                                                                                     : Importance::Street;
+}
+
+/** Makes a road stand out for drivers: roads wider, main ones yellow and highways amber, footpaths thin. */
+void forDriving(Paint& paint, const Look& look, bool night) {
     // Ferries are below the streets, and borders far above.
-    if (layer == 2) {
+    if (look.layer == 2) {
         paint.width *= .6f;
         paint.casingWidth *= .6f;
     }
-    if (layer < 4 || layer >= 19)
+    if (look.layer < 4 || look.layer >= 19)
         return;
-    const float wider = layer == 4 ? 1.2f : 1.35f;
+    const Importance much = importance(look, night);
+    const float wider = much == Importance::Street ? 1.1f : 1.35f;
     paint.width *= wider;
     paint.casingWidth *= wider;
     const auto recolour = [](Color& of, uint32_t to) {
         if (of >> 24)
             of = (of & 0xff000000) | (rgba(to) & 0xffffff);
     };
-    if (layer == 4) {
-        recolour(paint.fill, night ? 0x5c6b85 : 0xffffff);
-        recolour(paint.casing, night ? 0x2a3242 : 0xb9bcc4);
-    } else if (layer == 5) {
-        recolour(paint.fill, night ? 0x8a8a72 : 0xffeba1);
+    if (much == Importance::Main) {
+        recolour(paint.fill, night ? 0x8a8a72 : 0xffe9a0);
         recolour(paint.casing, night ? 0x3d3b30 : 0xd4b354);
-    } else {
-        recolour(paint.fill, night ? 0xb08d45 : 0xffd25a);
+    } else if (much == Importance::Highway) {
+        recolour(paint.fill, night ? 0xb08d45 : 0xffcc4d);
         recolour(paint.casing, night ? 0x4d3d1c : 0xc4901c);
+    } else if (!night) {
+        recolour(paint.casing, 0xc2c5cc);
     }
 }
 
@@ -486,7 +507,7 @@ void Map::paints(std::vector<Shown>& list, bool areas, bool white) {
         for (const Style& style : styles) {
             Paint paint = areas ? areaPaint(style, zoom, part) : linePaint(style, zoom, part, grow, white);
             if (drive)
-                forDriving(paint, style.at(zoom).layer, dark);
+                forDriving(paint, style.at(zoom), dark);
             *out++ = paint;
         }
         *out = {};
