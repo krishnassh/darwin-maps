@@ -86,7 +86,7 @@ fun ColumnScope.PlaceCard(
         val top = if (stop == Stop.Low) 14.dp else 22.dp
         Box(Modifier.weight(1f)) {
             Column(
-                Modifier.fillMaxSize().verticalScroll(scroll).onSizeChanged { onHeight(it.height) }
+                Modifier.fillMaxWidth().verticalScroll(scroll).onSizeChanged { onHeight(it.height) }
                     .withinSheet().padding(start = 16.dp, end = 16.dp, top = top, bottom = bottom + 90.dp),
             ) {
                 Title(place, details)
