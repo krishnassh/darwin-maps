@@ -55,7 +55,11 @@ suspend fun OkHttpClient.send(request: Request): Body = suspendCancellableCorout
 }
 
 /** What the page's token is exchanged for: a key for half an hour, and what is current. */
-class MapKey(val key: String, val mapVersion: String, val imageryVersion: String, val country: String, val until: Long) {
+class MapKey(
+    val key: String, val mapVersion: String, val imageryVersion: String, val country: String, val until: Long,
+    /** What Look Around's manifest is asked with, and where it is. */
+    val token: String = "", val manifest: String = "",
+) {
     companion object {
         fun parse(json: String, now: Long): MapKey {
             val answer = JSONObject(json)
@@ -70,7 +74,8 @@ class MapKey(val key: String, val mapVersion: String, val imageryVersion: String
             if (map.isEmpty() || imagery.isEmpty()) throw JSONException("no versions")
             return MapKey(
                 answer.getString("accessKey"), map, imagery, answer.optString("countryCode", "US"),
-                now + answer.optLong("expiresInSeconds", 600) * 1000)
+                now + answer.optLong("expiresInSeconds", 600) * 1000,
+                answer.optJSONObject("authInfo")?.optString("access_token").orEmpty(), answer.optString("mmanPath"))
         }
     }
 }
@@ -80,7 +85,8 @@ class AppleTiles(private val http: OkHttpClient, private val language: String) {
     private val lock = Mutex()
     private var held: MapKey? = null
 
-    private suspend fun key(refused: MapKey? = null): MapKey = lock.withLock {
+    /** The key now held, or a new one if it is about to end or is the one [refused]. */
+    suspend fun key(refused: MapKey? = null): MapKey = lock.withLock {
         held?.takeIf { it !== refused && it.until - System.currentTimeMillis() > 60_000 }?.let { return it }
         val page = get(PAGE.toHttpUrl(), "map page")
         val token = Regex("data-token=\"([^\"]+)\"").find(String(page.bytes))?.groupValues?.get(1)
