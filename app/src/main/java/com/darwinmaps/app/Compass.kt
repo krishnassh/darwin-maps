@@ -5,9 +5,10 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.view.Choreographer
+import android.view.Display
 import android.view.Surface
-import android.view.WindowManager
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -21,9 +22,8 @@ import kotlin.math.hypot
  */
 class Compass(context: Context) : SensorEventListener, Choreographer.FrameCallback {
     private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    @Suppress("DEPRECATION")
     private val display =
-        (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
+        (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
     private val listeners = CopyOnWriteArrayList<(Float) -> Unit>()
     private val matrix = FloatArray(9)
     private var heading = Float.NaN
