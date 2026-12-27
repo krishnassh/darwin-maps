@@ -2,7 +2,7 @@
 
 ### Darwin Maps
 
-An unofficial client of Apple Maps for Android, works by scraping [maps.apple.com](https://maps.apple.com) using [darwin-maps-server](https://github.com/krishnassh/darwin-maps-server) and uses [maplibre](https://maplibre.org/) to draw it on screen.
+An unofficial client of Apple Maps for Android, works by scraping [maps.apple.com](https://maps.apple.com) straight from the phone and draws it on screen with its own Vulkan renderer. Downloaded maps work offline, with turn-by-turn navigation.
 
 it does not require any kind of api key from apple.
 
