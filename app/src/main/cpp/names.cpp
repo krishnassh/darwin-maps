@@ -145,7 +145,18 @@ uint64_t spot(uint64_t key, double x, double y, double fine) {
 } // namespace
 
 /** All that could be shown: names, road signs and the arrows of one-way streets on the screen. */
-std::vector<Placer::Candidate> Placer::candidates(const std::vector<Source>& sources, const Camera& camera) const {
+/**
+ * Whether a place is one that someone driving looks for: parking and gas, charging, hospitals' red and parks, told
+ * apart by the colour of their discs. Towns and landmarks have no disc, and stay.
+ */
+bool forDrivers(Color disc) {
+    for (uint32_t kept : {0x3b92f0, 0x65a1fd, 0x2ac59c, 0x3bb1a0, 0x47bf38, 0x3bb183, 0xff6a6c, 0xf3757b})
+        if (disc == rgba(kept))
+            return true;
+    return !disc;
+}
+
+std::vector<Placer::Candidate> Placer::candidates(const std::vector<Source>& sources, const Camera& camera, bool driving) const {
     std::vector<Candidate> all;
     // Names are cut off at the edge rather than popping up inside it.
     const float edge = 40 * camera.density, zoom = float(camera.zoom);
@@ -166,6 +177,8 @@ std::vector<Placer::Candidate> Placer::candidates(const std::vector<Source>& sou
         for (const Name& name : source.tile->names) {
             // Apple says from which zoom each name is to be seen.
             if (name.ranked && name.from > zoom)
+                continue;
+            if (driving && source.kind == PLACE && !forDrivers(name.at(int(zoom)).disc))
                 continue;
             // Rivers are not drawn this far out.
             const bool alongLine = name.line.size() > 2;
@@ -217,8 +230,8 @@ std::vector<Placer::Candidate> Placer::candidates(const std::vector<Source>& sou
     return all;
 }
 
-std::vector<Item> Placer::place(const std::vector<Source>& sources, const Camera& camera, bool dark) {
-    std::vector<Candidate> all = candidates(sources, camera);
+std::vector<Item> Placer::place(const std::vector<Source>& sources, const Camera& camera, bool dark, bool driving) {
+    std::vector<Candidate> all = candidates(sources, camera, driving);
     const float zoom = float(camera.zoom);
 
     // Those already shown go before others of nearly their rank, so that they do not flicker.

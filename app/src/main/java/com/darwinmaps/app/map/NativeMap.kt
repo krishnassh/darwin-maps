@@ -80,7 +80,9 @@ class NativeMap(
     fun resize() { open { resized(it) } }
     fun refresh() { open { refresh(it) } }
     fun look(c: Camera) { open { look(it, c.x, c.y, c.zoom, c.bearing, c.tilt, c.lower, c.width, c.height, c.density) } }
-    fun style(dark: Boolean, satellite: Boolean) { open { style(it, dark, satellite) } }
+    fun style(dark: Boolean, satellite: Boolean, labels: Boolean = true, driving: Boolean = false) {
+        open { style(it, dark, satellite, labels, driving) }
+    }
 
     fun markers(list: List<Marker>) {
         val numbers = DoubleArray(list.size * 3)
@@ -132,7 +134,7 @@ class NativeMap(
     private external fun look(
         map: Long, x: Double, y: Double, zoom: Double, bearing: Double, tilt: Double, lower: Double,
         width: Int, height: Int, density: Float)
-    private external fun style(map: Long, dark: Boolean, satellite: Boolean)
+    private external fun style(map: Long, dark: Boolean, satellite: Boolean, labels: Boolean, driving: Boolean)
     private external fun markers(map: Long, images: Array<String>, numbers: DoubleArray, feet: BooleanArray)
     private external fun trails(map: Long, points: Array<FloatArray>, origins: DoubleArray, looks: IntArray)
     private external fun tile(map: Long, key: Long, data: ByteArray): Boolean

@@ -78,12 +78,12 @@ class Placer {
 public:
     explicit Placer(Host& host) : host(host) {}
 
-    std::vector<Item> place(const std::vector<Source>& sources, const Camera& camera, bool dark);
+    std::vector<Item> place(const std::vector<Source>& sources, const Camera& camera, bool dark, bool driving);
 
 private:
     struct Grid;
     struct Candidate;
-    std::vector<Candidate> candidates(const std::vector<Source>& sources, const Camera& camera) const;
+    std::vector<Candidate> candidates(const std::vector<Source>& sources, const Camera& camera, bool driving) const;
     void addSpecks(const std::vector<Candidate>& all, const Camera& camera, bool dark,
                    const std::unordered_map<uint64_t, Side>& named, Grid& grid, std::vector<Item>& out);
     bool beside(const Candidate&, Item&, const Camera&, Grid&, bool dark);

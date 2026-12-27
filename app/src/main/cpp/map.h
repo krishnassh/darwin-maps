@@ -37,7 +37,8 @@ public:
     void surface(VkSurfaceKHR surface);
     void resized();
     void look(const Camera& camera);
-    void style(bool dark, bool satellite);
+    /** [labels] is whether anything is named. [driving] brings out the roads, and names only what drivers look for. */
+    void style(bool dark, bool satellite, bool labels, bool driving);
     void markers(std::vector<Marker> markers);
     void trails(std::vector<Trail> trails);
     /** Something about names has changed, such as a picture that arrived. */
@@ -133,6 +134,7 @@ private:
     VkSurfaceKHR fresh = VK_NULL_HANDLE;
     Camera camera, nextCamera;
     bool dark = false, satellite = false, nextDark = false, nextSatellite = false;
+    bool labels = true, driving = false, nextLabels = true, nextDriving = false;
     std::vector<Marker> marks, nextMarks;
     bool newWays = false;
     std::vector<Trail> nextWays;
@@ -165,7 +167,7 @@ private:
     bool placing = false, placed = false;
     std::vector<Source> placeSources;
     Camera placeCamera;
-    bool placeDark = false;
+    bool placeDark = false, placeDriving = false;
     uint64_t age = 1;
     std::vector<Item> items;
     Placer placer;

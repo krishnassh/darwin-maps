@@ -120,11 +120,13 @@ void Map::look(const Camera& c) {
     wake.notify_all();
 }
 
-void Map::style(bool d, bool s) {
+void Map::style(bool d, bool s, bool named, bool drive) {
     {
         std::lock_guard l(lock);
         nextDark = d;
         nextSatellite = s;
+        nextLabels = named;
+        nextDriving = drive;
         dirty = true;
     }
     wake.notify_all();
@@ -312,9 +314,9 @@ void Map::places() {
             break;
         const auto sources = std::move(placeSources);
         const Camera c = placeCamera;
-        const bool d = placeDark;
+        const bool d = placeDark, drive = placeDriving;
         l.unlock();
-        auto out = placer.place(sources, c, d);
+        auto out = placer.place(sources, c, d, drive);
         l.lock();
         if (!age)
             break;
@@ -389,6 +391,34 @@ Paint areaPaint(const Style& style, int zoom, float part) {
     return paint;
 }
 
+/** Makes a road stand out for drivers: streets wider, main roads yellow, footpaths thin. */
+void forDriving(Paint& paint, int layer, bool night) {
+    // Ferries are below the streets, and borders far above.
+    if (layer == 2) {
+        paint.width *= .6f;
+        paint.casingWidth *= .6f;
+    }
+    if (layer < 4 || layer >= 19)
+        return;
+    const float wider = layer == 4 ? 1.2f : 1.35f;
+    paint.width *= wider;
+    paint.casingWidth *= wider;
+    const auto recolour = [](Color& of, uint32_t to) {
+        if (of >> 24)
+            of = (of & 0xff000000) | (rgba(to) & 0xffffff);
+    };
+    if (layer == 4) {
+        recolour(paint.fill, night ? 0x5c6b85 : 0xffffff);
+        recolour(paint.casing, night ? 0x2a3242 : 0xb9bcc4);
+    } else if (layer == 5) {
+        recolour(paint.fill, night ? 0x8a8a72 : 0xffeba1);
+        recolour(paint.casing, night ? 0x3d3b30 : 0xd4b354);
+    } else {
+        recolour(paint.fill, night ? 0xb08d45 : 0xffd25a);
+        recolour(paint.casing, night ? 0x4d3d1c : 0xc4901c);
+    }
+}
+
 /** A line's colours and widths, the widths made [grow] times what Apple gives. */
 Paint linePaint(const Style& style, int zoom, float part, float grow, bool white) {
     const Look &here = style.at(zoom), &next = style.at(zoom + 1);
@@ -451,8 +481,14 @@ void Map::paints(std::vector<Shown>& list, bool areas, bool white) {
             continue;
         }
         (areas ? shown.areas : shown.lines) = uint32_t(offset / sizeof(Paint));
-        for (const Style& style : styles)
-            *out++ = areas ? areaPaint(style, zoom, part) : linePaint(style, zoom, part, grow, white);
+        // The edges of buildings are lines too, and stay as they are.
+        const bool drive = driving && !areas && shown.key.kind == ROAD;
+        for (const Style& style : styles) {
+            Paint paint = areas ? areaPaint(style, zoom, part) : linePaint(style, zoom, part, grow, white);
+            if (drive)
+                forDriving(paint, style.at(zoom).layer, dark);
+            *out++ = paint;
+        }
         *out = {};
         out->fill = landColor(dark, camera.zoom);
     }
@@ -665,9 +701,12 @@ void Map::takeRequests() {
     {
         std::lock_guard l(lock);
         camera = nextCamera;
-        looksDifferent = dark != nextDark || satellite != nextSatellite;
+        looksDifferent =
+            dark != nextDark || satellite != nextSatellite || labels != nextLabels || driving != nextDriving;
         dark = nextDark;
         satellite = nextSatellite;
+        labels = nextLabels;
+        driving = nextDriving;
         marks = nextMarks;
         if (newWays) {
             for (auto& way : trailing)
@@ -761,9 +800,10 @@ Map::Scene Map::chooseTiles() {
 void Map::placeNames(const Scene& scene) {
     const bool night = dark || satellite;
     std::vector<Source> sources;
-    for (const auto* list : {&scene.lands, &scene.roads, &scene.places})
-        for (const Shown& s : *list)
-            sources.push_back({s.loaded->tile, s.id, s.key.kind});
+    if (labels)
+        for (const auto* list : {&scene.lands, &scene.roads, &scene.places})
+            for (const Shown& s : *list)
+                sources.push_back({s.loaded->tile, s.id, s.key.kind});
 
     const int64_t now = millis();
     wakeAt = 0;
@@ -771,7 +811,7 @@ void Map::placeNames(const Scene& scene) {
     if (placed) {
         placed = false;
         // Those chosen for another look are of no use any more.
-        if (placeDark == night && placedAt) {
+        if (placeDark == night && placeDriving == driving && placedAt) {
             std::lock_guard g(nameLock);
             names.show(std::move(items));
         }
@@ -791,6 +831,7 @@ void Map::placeNames(const Scene& scene) {
     placeSources = placedFor = sources;
     placeCamera = placedCamera = camera;
     placeDark = night;
+    placeDriving = driving;
     placedAge = age;
     placedAt = now;
     placing = true;
@@ -890,6 +931,9 @@ void Map::render(Scene& scene) {
             paints(scene.buildings, false, false);
         }
     }
+    // Pictures of the ground without names have nothing else drawn over them.
+    if (satellite && !labels)
+        scene.roads.clear();
     paints(scene.roads, false, satellite);
     gpu.clear(satellite ? rgba(0x10141c) : landColor(night, camera.zoom));
 

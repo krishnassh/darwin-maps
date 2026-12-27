@@ -228,8 +228,8 @@ NATIVE(void, look)(JNIEnv*, jobject, jlong h, jdouble x, jdouble y, jdouble zoom
     map(h).look(c);
 }
 
-NATIVE(void, style)(JNIEnv*, jobject, jlong h, jboolean dark, jboolean satellite) {
-    map(h).style(dark, satellite);
+NATIVE(void, style)(JNIEnv*, jobject, jlong h, jboolean dark, jboolean satellite, jboolean labels, jboolean driving) {
+    map(h).style(dark, satellite, labels, driving);
 }
 
 /** Three numbers for each marker: x, y and the bearing, which is not a number if it stays upright. */

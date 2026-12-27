@@ -76,7 +76,7 @@ fun main(a: Array<String>) {
         if (it.kind == Kind.Satellite) apple.satellite(it.z, it.x, it.y) else apple.vector(it.kind.path, it.dark, it.z, it.x, it.y)
     }, { key, data -> if (key.kind == Kind.Satellite) map.ground(key, read(data) ?: Picture.NONE) else map.tile(key, data) }, {}, { errors.merge(it.toString(), 1, Int::plus) }, offline = offline)
     val route = System.getProperty("route")?.split(' ')?.map { p -> p.split(',').map { it.toDouble() } }
-    map.look(camera); map.style(dark, look == "satellite")
+    map.look(camera); map.style(dark, look == "satellite", System.getProperty("nolabels") == null, System.getProperty("driving") != null)
     if (System.getProperty("bare") == null) map.markers(listOf(Marker(camera.x, camera.y, "dot")))
     map.trails(route?.let { r ->
         val x = Mercator.x(r[0][1]); val y = Mercator.y(r[0][0])
