@@ -16,6 +16,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -72,20 +73,24 @@ fun ColumnScope.HomeSheet(
     val focus = remember { FocusRequester() }
     LaunchedEffect(searching) { if (searching) runCatching { focus.requestFocus() } }
     val solid = searching || results.isNotEmpty()
+    // The sheet shows its handle only once it is up. The low bar has one too.
+    Box(
+        Modifier.align(Alignment.CenterHorizontally).height(0.dp).wrapContentHeight(Alignment.Top, unbounded = true)
+            .offset(y = 6.dp).graphicsLayer { alpha = 1 - state.between(Stop.Low, Stop.Middle) }
+            .size(48.dp, 5.dp).background(secondaryInk().copy(alpha = 0.35f), PillShape),
+    )
     Row(
-        // In the low bar the field fills it; higher up there is room for the handle above.
-        Modifier.offset { IntOffset(0, lerp(5.dp.toPx(), 18.dp.toPx(), state.between(Stop.Low, Stop.Middle)).toInt()) }
-            .padding(horizontal = SHEET_MARGIN).fillMaxWidth().height(46.dp),
+        Modifier.offset { IntOffset(0, lerp(16.dp.toPx(), 18.dp.toPx(), state.between(Stop.Low, Stop.Middle)).toInt()) }
+            .withinSheet().padding(horizontal = 16.dp).fillMaxWidth().height(46.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             Modifier.weight(1f).fillMaxHeight()
-                .then(when {
-                    solid && state.stop != Stop.Low -> Modifier.raised(PillShape)
-                    state.stop != Stop.Low -> Modifier.background(fill(), PillShape)
-                    else -> Modifier
-                }).padding(horizontal = 12.dp),
+                .then(
+                    if (solid && state.stop != Stop.Low) Modifier.raised(PillShape)
+                    else Modifier.background(fill(), PillShape),
+                ).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -101,6 +106,10 @@ fun ColumnScope.HomeSheet(
             else if (searching) Icon(Icons.Clear, "Clear", Modifier.pressable({ act.type("") }), size = 22.dp)
         }
         if (solid) RoundButton(Icons.Close, "Close") { onSearching(false) }
+        else Box(
+            Modifier.pressable(act::preferences).size(46.dp).background(fill(), PillShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Account, "Preferences", color = secondaryInk(), size = 32.dp) }
     }
     Spacer(Modifier.height(26.dp))
     Box(Modifier.weight(1f).then(if (searching) Modifier.imePadding() else Modifier)) {

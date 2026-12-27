@@ -232,7 +232,7 @@ fun MapScreen(model: MapViewModel = viewModel()) {
     var fitted by remember(showing) { mutableIntStateOf(0) }
     val stops = with(density) {
         val full = window.height - (over + 10.dp).toPx()
-        val low = (if (showing == Showing.Home) 56.dp else 74.dp) + under
+        val low = (if (showing == Showing.Home) 70.dp else 74.dp) + under
         when (showing) {
             Showing.Home -> mapOf(Stop.Low to low.toPx(), Stop.Middle to window.height * 0.47f, Stop.Full to full)
             Showing.Place -> mapOf(Stop.Low to low.toPx(), Stop.Middle to window.height * 0.5f, Stop.Full to full)
