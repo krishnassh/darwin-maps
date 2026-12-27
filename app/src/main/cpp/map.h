@@ -108,6 +108,10 @@ private:
     void drawLand(const std::vector<Shown>& lands);
     void drawBuildings(const std::vector<Shown>& buildings);
     void drawAreas(const Loaded& loaded, const Push& push);
+    void standingPaints(std::vector<Shown>& list);
+    void drawStanding(const std::vector<Shown>& buildings);
+    float rise() const;
+    float lift(const TileId& id) const;
     void drawSprites();
     std::vector<Shown> ready(const std::vector<std::pair<TileId, Key>>& list, bool standIns);
     void setup();

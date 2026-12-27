@@ -44,6 +44,9 @@ struct Look {
     std::vector<float> dash;
 };
 
+/** How tall buildings stand on a tilted map, in metres. Apple's tiles don't say how tall each one is. */
+constexpr double BUILDING_HEIGHT = 9;
+
 /** How much of a building's walls shows beside its roof, in dp: more the closer it is. */
 inline float wallWidth(float zoom) {
     return std::clamp(1.2f * std::exp2(zoom - 16), .9f, 5.f);

@@ -33,6 +33,6 @@ void main() {
     float side = (gl_VertexIndex & 1) == 0 ? -1.0 : 1.0, end = gl_VertexIndex < 2 ? -1.0 : 1.0;
     size = vec3(l / units, width * 0.5, start / units);
     at = vec2(end < 0.0 ? -reach : size.x + reach, side * reach);
-    gl_Position = matrix * vec4(a + (way * at.x + vec2(-way.y, way.x) * at.y) * units, 0.0, 1.0);
+    gl_Position = matrix * vec4(a + (way * at.x + vec2(-way.y, way.x) * at.y) * units, lift, 1.0);
     paint = pass == 1 && p.dashes > 0 ? base + style : 0xffffffffu;
 }

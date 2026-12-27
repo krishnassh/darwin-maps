@@ -8,5 +8,5 @@ layout(location = 0) flat out vec4 color;
 void main() {
     color = unpackUnorm4x8(paints[base + style.x].fill);
     color.rgb *= color.a;
-    gl_Position = color.a > 0.0 ? matrix * vec4(at * scale, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+    gl_Position = color.a > 0.0 ? matrix * vec4(at * scale, lift, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }

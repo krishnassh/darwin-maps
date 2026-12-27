@@ -334,6 +334,47 @@ void Map::places() {
     host.enter(false);
 }
 
+/** The paints of buildings that stand up: roofs and walls in the areas' list, rims in the lines'. */
+void Map::standingPaints(std::vector<Shown>& list) {
+    const bool night = dark;
+    const int zoom = int(std::floor(camera.zoom));
+    const float part = float(camera.zoom - zoom);
+    for (Shown& shown : list) {
+        const Tile& tile = *shown.loaded->tile;
+        const size_t count = tile.areaStyles.size();
+        VkDeviceSize offset = 0;
+        auto* out = reinterpret_cast<Paint*>(gpu.stream(2 * count * sizeof(Paint), sizeof(Paint), offset));
+        if (!out) {
+            shown.loaded = nullptr;
+            continue;
+        }
+        shown.areas = uint32_t(offset / sizeof(Paint));
+        shown.lines = shown.areas + uint32_t(count);
+        for (size_t i = 0; i < count; i++) {
+            // A building's edge has the same number as its area.
+            const Look& edge = i < tile.lineStyles.size() ? tile.lineStyles[i].at(zoom) : Style().at(zoom);
+            const Paint roof = roofPaint(areaPaint(tile.areaStyles[i], zoom, part), edge, night);
+            out[i] = roof;
+            out[count + i] = rimPaint(roof, night);
+        }
+    }
+    std::erase_if(list, [](const Shown& s) { return !s.loaded; });
+}
+
+/** How high buildings stand now, from 0 to 1: they rise as the map is tilted, and as it comes close to them. */
+float Map::rise() const {
+    const double tilted = std::clamp(camera.tilt / 20, 0., 1.), close = std::clamp((camera.zoom - 14.4) / .8, 0., 1.);
+    return float(tilted * close);
+}
+
+/** The height of a tile's buildings, in the tile's units. */
+float Map::lift(const TileId& id) const {
+    constexpr double AROUND = 40'075'017;
+    // The world is stretched away from the equator, and so are its metres.
+    const double stretch = std::cosh(M_PI * (1 - 2 * (id.top() + id.size() / 2)));
+    return float(BUILDING_HEIGHT * stretch / (AROUND * id.size()) * EXTENT) * rise();
+}
+
 // MARK: A frame
 
 Push Map::at(const TileId& id, float over) const {
@@ -404,6 +445,33 @@ Paint linePaint(const Style& style, int zoom, float part, float grow, bool white
     paint.casingWidth = (here.casingWidth + (to.casingWidth - here.casingWidth) * part) * grow;
     packDashes(here.dash, paint);
     return paint;
+}
+
+/** A colour [part] of the way to white, or to black if [part] is less than 0. It stays as see-through. */
+Color lighter(Color c, float part) {
+    return between(c, (c & 0xff000000) | (part > 0 ? 0xffffff : 0), std::abs(part));
+}
+
+/** What the paints of buildings that stand up hold: the roof to fill with, the walls as the casing. */
+Paint roofPaint(Paint area, const Look& edge, bool night) {
+    if (!(area.fill >> 24))
+        return area;
+    // Opaque, as what is behind a building is hidden by it.
+    const Color fill = area.fill | 0xff000000;
+    area.fill = night ? fill : between(fill, rgba(0xe9e7e6), .6f);
+    area.casing = night ? lighter(fill, -.22f) : edge.casing;
+    return area;
+}
+
+/** The light along the edge of a roof. */
+Paint rimPaint(const Paint& roof, bool night) {
+    Paint p{};
+    p.dashScale = 1;
+    if (!(roof.fill >> 24))
+        return p;
+    p.fill = lighter(roof.fill, night ? .12f : .45f);
+    p.width = .9f;
+    return p;
 }
 
 } // namespace
@@ -812,10 +880,15 @@ bool Map::uploadGround(const std::vector<Shown>& grounds) {
 void Map::render(Scene& scene) {
     const bool night = dark || satellite;
     mark = 0;
+    const bool standing = rise() > 0;
     if (!satellite) {
         paints(scene.lands, true, false);
-        paints(scene.buildings, true, false);
-        paints(scene.buildings, false, false);
+        if (standing)
+            standingPaints(scene.buildings);
+        else {
+            paints(scene.buildings, true, false);
+            paints(scene.buildings, false, false);
+        }
     }
     paints(scene.roads, false, satellite);
     gpu.clear(satellite ? rgba(0x10141c) : landColor(night, camera.zoom));
@@ -824,11 +897,15 @@ void Map::render(Scene& scene) {
         drawGround(scene.grounds);
     else {
         drawLand(scene.lands);
-        drawBuildings(scene.buildings);
+        if (!standing)
+            drawBuildings(scene.buildings);
     }
-    if (std::floor(camera.zoom) >= 15)
+    if (!standing && std::floor(camera.zoom) >= 15)
         edges(scene.buildings, 1, 0);
     roads(scene.roads, satellite);
+    // Over the roads, which they hide, and under the route, which has to stay in sight.
+    if (standing)
+        drawStanding(scene.buildings);
     ways();
     drawSprites();
 }
@@ -886,6 +963,43 @@ void Map::drawBuildings(const std::vector<Shown>& buildings) {
         Push push = at(s.id, 0);
         push.base = s.areas;
         drawAreas(*s.loaded, push);
+    }
+}
+
+void Map::drawStanding(const std::vector<Shown>& buildings) {
+    const auto lines = [&](const Shown& s, const Push& push) {
+        const auto& runs = s.loaded->tile->runs;
+        if (runs.empty())
+            return;
+        gpu.push(push);
+        gpu.vertices(s.loaded->buffer.buffer, s.loaded->segments);
+        // All of the tile's lines are edges, one after another.
+        gpu.draw(4, runs.back().first + runs.back().count);
+    };
+    gpu.use(Draw::Wall);
+    for (const Shown& s : buildings) {
+        Push push = at(s.id, 0);
+        push.base = s.areas;
+        push.lift = lift(s.id);
+        lines(s, push);
+    }
+    gpu.use(Draw::Roof);
+    for (const Shown& s : buildings) {
+        if (!s.loaded->count)
+            continue;
+        Push push = at(s.id, 0);
+        push.base = s.areas;
+        push.lift = lift(s.id);
+        drawAreas(*s.loaded, push);
+    }
+    gpu.use(Draw::Rim);
+    for (const Shown& s : buildings) {
+        Push push = at(s.id, 0);
+        push.base = s.lines;
+        push.pass = 1;
+        // A little above the roof, or the two would fight over which is in front.
+        push.lift = lift(s.id) * 1.01f;
+        lines(s, push);
     }
 }
 

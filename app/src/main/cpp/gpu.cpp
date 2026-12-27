@@ -26,6 +26,14 @@ SHADER(ONCE_FRAG)
 #include "once.frag.inc"
 }
 ;
+SHADER(WALL_VERT)
+#include "wall.vert.inc"
+}
+;
+SHADER(WALL_FRAG)
+#include "wall.frag.inc"
+}
+;
 SHADER(IMAGE_VERT)
 #include "image.vert.inc"
 }
@@ -63,8 +71,8 @@ std::string Gpu::start(const std::vector<const char*>& extensions) {
         return "no Vulkan";
     if (!pickDevice())
         return "no graphics device";
-    if (!pickStencilFormat())
-        return "no stencil format";
+    if (!pickDepthFormat())
+        return "no depth format";
     if (!createDevice())
         return "no device";
     bool ok = createLayouts();
@@ -109,9 +117,8 @@ bool Gpu::pickDevice() {
     return true;
 }
 
-bool Gpu::pickStencilFormat() {
-    for (auto format :
-         {VK_FORMAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D16_UNORM_S8_UINT}) {
+bool Gpu::pickDepthFormat() {
+    for (auto format : {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D16_UNORM_S8_UINT}) {
         VkFormatProperties properties;
         vkGetPhysicalDeviceFormatProperties(physical, format, &properties);
         if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
@@ -122,7 +129,7 @@ bool Gpu::pickStencilFormat() {
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT, 0, &image))
             continue;
         if (image.sampleCounts & VK_SAMPLE_COUNT_4_BIT) {
-            stencil = format;
+            depth = format;
             return true;
         }
     }
@@ -436,7 +443,7 @@ bool Gpu::format(VkFormat format) {
         {0, format, VK_SAMPLE_COUNT_4_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE,
          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED,
          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
-        {0, stencil, VK_SAMPLE_COUNT_4_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        {0, depth, VK_SAMPLE_COUNT_4_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE,
          VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED,
          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL},
         {0, format, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_STORE,
@@ -470,7 +477,7 @@ bool Gpu::format(VkFormat format) {
         colors = VK_FORMAT_UNDEFINED;
         return false;
     }
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < DRAWS; i++)
         if (!(pipelines[i] = pipeline(Draw(i)))) {
             colors = VK_FORMAT_UNDEFINED;
             return false;
@@ -480,10 +487,8 @@ bool Gpu::format(VkFormat format) {
 
 bool Gpu::targetsFor(const std::vector<VkImage>& images) {
     if (!attachment(colors, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT, smooth) ||
-        !attachment(stencil, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                    stencil == VK_FORMAT_S8_UINT ? VK_IMAGE_ASPECT_STENCIL_BIT
-                                                 : VK_IMAGE_ASPECT_STENCIL_BIT | VK_IMAGE_ASPECT_DEPTH_BIT,
-                    marks))
+        !attachment(depth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                    VK_IMAGE_ASPECT_STENCIL_BIT | VK_IMAGE_ASPECT_DEPTH_BIT, depthStencil))
         return false;
     for (VkImage image : images) {
         targets.push_back({image, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE});
@@ -495,7 +500,7 @@ bool Gpu::targetsFor(const std::vector<VkImage>& images) {
         vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         if (!check(vkCreateImageView(device, &vi, nullptr, &t.view)))
             return false;
-        const VkImageView views[] = {smooth.view, marks.view, t.view};
+        const VkImageView views[] = {smooth.view, depthStencil.view, t.view};
         auto fi = make<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
         fi.renderPass = pass;
         fi.attachmentCount = 3;
@@ -523,7 +528,7 @@ void Gpu::dropTargets() {
     }
     targets.clear();
     destroy(smooth);
-    destroy(marks);
+    destroy(depthStencil);
 }
 
 bool Gpu::surface(VkSurfaceKHR surface) {
@@ -652,6 +657,7 @@ VkPipeline Gpu::pipeline(Draw what) {
 #define MODULE(code) module(code, sizeof(code))
     switch (what) {
     case Draw::Area:
+    case Draw::Roof:
         places = {V{0, 0, SHORTS, 0}, V{1, 0, VK_FORMAT_R16G16_UINT, 4}};
         vertex = MODULE(AREA_VERT);
         fragment = MODULE(AREA_FRAG);
@@ -663,11 +669,18 @@ VkPipeline Gpu::pipeline(Draw what) {
         break;
     case Draw::Line:
     case Draw::Once:
+    case Draw::Rim:
         binding = {0, sizeof(Segment), VK_VERTEX_INPUT_RATE_INSTANCE};
         places = {V{0, 0, SHORTS, 0}, V{1, 0, SHORTS, 4}, V{2, 0, VK_FORMAT_R32_UINT, 8},
                   V{3, 0, VK_FORMAT_R32_SFLOAT, 12}};
         vertex = MODULE(LINE_VERT);
-        fragment = what == Draw::Line ? MODULE(LINE_FRAG) : MODULE(ONCE_FRAG);
+        fragment = what == Draw::Once ? MODULE(ONCE_FRAG) : MODULE(LINE_FRAG);
+        break;
+    case Draw::Wall:
+        binding = {0, sizeof(Segment), VK_VERTEX_INPUT_RATE_INSTANCE};
+        places = {V{0, 0, SHORTS, 0}, V{1, 0, SHORTS, 4}, V{2, 0, VK_FORMAT_R32_UINT, 8}};
+        vertex = MODULE(WALL_VERT);
+        fragment = MODULE(WALL_FRAG);
         break;
     case Draw::Trail:
         binding = {0, 24, VK_VERTEX_INPUT_RATE_INSTANCE};
@@ -710,6 +723,10 @@ VkPipeline Gpu::pipeline(Draw what) {
     ms.rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
     auto ds = make<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
     ds.stencilTestEnable = what == Draw::Once;
+    ds.depthTestEnable = what == Draw::Roof || what == Draw::Wall || what == Draw::Rim;
+    // Rims only lie on roofs, and hide nothing.
+    ds.depthWriteEnable = what == Draw::Roof || what == Draw::Wall;
+    ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     ds.front = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_NOT_EQUAL, 0xff, 0xff, 0};
     ds.back = ds.front;
     VkPipelineColorBlendAttachmentState mix{};
@@ -803,6 +820,7 @@ void Gpu::copy(Buffer from, Image& to, const std::vector<VkBufferImageCopy>& par
 void Gpu::clear(uint32_t color) {
     const Frame& f = frames[now];
     VkClearValue clear[2]{};
+    clear[1].depthStencil = {1, 0};
     for (int i = 0; i < 4; i++)
         clear[0].color.float32[i] = (color >> 8 * i & 0xff) / 255.f;
     auto ri = make<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);

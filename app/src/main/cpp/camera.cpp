@@ -3,19 +3,22 @@
 
 void Camera::matrix(double left, double top, double side, double units, float out[16]) const {
     const double s = side / units * size, ox = (left - x) * size, oy = (top - y) * size;
-    auto column = [&](int i, double across, double down, double far) {
-        const double w = far - down * sinT;
+    // Nothing on the map is nearer to the eye than this, and depth is how far beyond it a point is.
+    const double nearest = eye * .1;
+    // How a step of the given size across the screen, down it and up from the ground changes what is seen.
+    auto column = [&](int i, double across, double down, double up, double far) {
+        const double w = far - down * sinT - up * cosT;
         out[i] = float(2 * eye / width * across);
         // Vulkan has y going down the screen, as here.
-        out[i + 1] = float(2 * eye / height * down * cosT + 2 * lower / height * w);
-        out[i + 2] = 0;
+        out[i + 1] = float(2 * eye / height * (down * cosT - up * sinT) + 2 * lower / height * w);
+        out[i + 2] = float(w);
         out[i + 3] = float(w);
     };
-    column(0, cosB * s, -sinB * s, 0);
-    column(4, sinB * s, cosB * s, 0);
-    for (int i = 8; i < 12; i++)
-        out[i] = 0;
-    column(12, ox * cosB + oy * sinB, -ox * sinB + oy * cosB, eye);
+    column(0, cosB * s, -sinB * s, 0, 0);
+    column(4, sinB * s, cosB * s, 0, 0);
+    column(8, 0, 0, s, 0);
+    column(12, ox * cosB + oy * sinB, -ox * sinB + oy * cosB, 0, eye);
+    out[14] -= float(nearest);
 }
 
 std::vector<TileId> Camera::tiles(int z, double least) const {

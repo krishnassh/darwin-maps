@@ -24,6 +24,8 @@ struct Push {
     float matrix[16];
     float scale, units;
     uint32_t base, pass;
+    /** How far above the ground to draw, in the units of the positions. */
+    float lift;
 };
 
 /** How a line or area is to look in this frame. The same as in paints.glsl. */
@@ -34,7 +36,9 @@ struct Paint {
     float dashScale;
 };
 
-enum class Draw { Area, Line, Once, Trail, Picture, Sprite };
+/** The kinds of drawing. Roof, Wall and Rim are of buildings that stand up, and hide what is behind them. */
+enum class Draw { Area, Line, Once, Trail, Picture, Sprite, Roof, Wall, Rim };
+constexpr int DRAWS = 9;
 
 /** The graphics chip, through Vulkan. All but making buffers and images is for the drawing thread. */
 class Gpu {
@@ -112,7 +116,7 @@ private:
 
     bool createInstance(const std::vector<const char*>& extensions);
     bool pickDevice();
-    bool pickStencilFormat();
+    bool pickDepthFormat();
     bool createDevice();
     bool createLayouts();
     bool createFrame(Frame& frame);
@@ -131,17 +135,17 @@ private:
     VkQueue queue = nullptr;
     uint32_t family = 0;
     VkPhysicalDeviceMemoryProperties memory{};
-    VkFormat stencil = VK_FORMAT_UNDEFINED, colors = VK_FORMAT_UNDEFINED;
+    VkFormat depth = VK_FORMAT_UNDEFINED, colors = VK_FORMAT_UNDEFINED;
     VkRenderPass pass = VK_NULL_HANDLE;
     VkDescriptorSetLayout paintLayout = VK_NULL_HANDLE, pictureLayout = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
-    VkPipeline pipelines[6]{};
+    VkPipeline pipelines[DRAWS]{};
     VkSurfaceKHR window = VK_NULL_HANDLE;
     VkSwapchainKHR chain = VK_NULL_HANDLE;
     std::vector<Target> targets;
-    Image smooth, marks;
+    Image smooth, depthStencil;
     Image screen;
     Buffer read;
     Frame frames[FRAMES];

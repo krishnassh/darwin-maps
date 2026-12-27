@@ -281,38 +281,55 @@ struct Reader {
             outline(style, list, first, count, from + 4 * base);
     }
 
-    /** Lines around the shapes of an area: the sides that only one of its triangles has. */
+    /** A side of a triangle: its two corners, in one number to sort by, and the third corner. */
+    struct Edge {
+        uint32_t ends;
+        uint16_t third;
+    };
+
+    /**
+     * Lines around the shapes of an area: the sides that only one of its triangles has. Each runs so that the
+     * shape is on the same side of it, which tells the walls of buildings which way they face.
+     */
     void outline(uint32_t style, int64_t list, int64_t first, int64_t count, int64_t from) {
-        std::vector<uint32_t> sides;
+        std::vector<Edge> sides;
         sides.reserve(size_t(count));
         for (int64_t i = first; i < first + count; i += 3) {
-            uint32_t k[3];
+            uint16_t k[3];
             for (int c = 0; c < 3; c++)
                 k[c] = b.get<uint16_t>(list + 2 * (i + c));
             for (int c = 0; c < 3; c++) {
                 const uint32_t p = k[c], q = k[(c + 1) % 3];
                 if (p != q)
-                    sides.push_back(std::min(p, q) << 16 | std::max(p, q));
+                    sides.push_back({std::min(p, q) << 16 | std::max(p, q), k[(c + 2) % 3]});
             }
         }
-        std::sort(sides.begin(), sides.end());
+        std::sort(sides.begin(), sides.end(), [](const Edge& a, const Edge& z) { return a.ends < z.ends; });
         const uint32_t start = uint32_t(out.segments.size());
         for (size_t i = 0, to; i < sides.size(); i = to) {
-            for (to = i; to < sides.size() && sides[to] == sides[i];)
+            for (to = i; to < sides.size() && sides[to].ends == sides[i].ends;)
                 to++;
-            if (to - i > 1)
-                continue;
-            const uint32_t p = b.get<uint32_t>(from + 4 * int64_t(sides[i] >> 16)),
-                           q = b.get<uint32_t>(from + 4 * int64_t(sides[i] & 0xffff));
-            const int x0 = px(p), y0 = py(p), x1 = px(q), y1 = py(q);
-            // The next tile has those that are outside.
-            if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0) || (x0 > EXTENT && x1 > EXTENT) ||
-                (y0 > EXTENT && y1 > EXTENT))
-                continue;
-            out.segments.push_back({int16_t(x0), int16_t(y0), int16_t(x1), int16_t(y1), style, 0});
+            if (to - i == 1)
+                edge(style, sides[i], from);
         }
         if (out.segments.size() > start)
             tile.runs.push_back({style, start, uint32_t(out.segments.size()) - start});
+    }
+
+    void edge(uint32_t style, const Edge& side, int64_t from) {
+        const uint32_t p = b.get<uint32_t>(from + 4 * int64_t(side.ends >> 16)),
+                       q = b.get<uint32_t>(from + 4 * int64_t(side.ends & 0xffff)),
+                       r = b.get<uint32_t>(from + 4 * int64_t(side.third));
+        int x0 = px(p), y0 = py(p), x1 = px(q), y1 = py(q);
+        // The next tile has those that are outside.
+        if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0) || (x0 > EXTENT && x1 > EXTENT) || (y0 > EXTENT && y1 > EXTENT))
+            return;
+        const int64_t turn = int64_t(x1 - x0) * (py(r) - y0) - int64_t(y1 - y0) * (px(r) - x0);
+        if (turn < 0) {
+            std::swap(x0, x1);
+            std::swap(y0, y1);
+        }
+        out.segments.push_back({int16_t(x0), int16_t(y0), int16_t(x1), int16_t(y1), style, 0});
     }
 
     /** Cuts a triangle at the edge of the tile, so that the chip needn't look at every pixel. */

@@ -7,7 +7,7 @@ find_program(GLSLC glslc HINTS "${ANDROID_NDK}/shader-tools/${ANDROID_HOST_TAG}"
 file(GLOB COMMON "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl")
 set(MADE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 file(MAKE_DIRECTORY "${MADE}")
-foreach(SHADER area.vert area.frag line.vert line.frag once.frag image.vert image.frag sprite.vert sprite.frag)
+foreach(SHADER area.vert area.frag wall.vert wall.frag line.vert line.frag once.frag image.vert image.frag sprite.vert sprite.frag)
     add_custom_command(
         OUTPUT "${MADE}/${SHADER}.inc"
         COMMAND "${GLSLC}" --target-env=vulkan1.0 -Werror -O -mfmt=num -o "${MADE}/${SHADER}.inc" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SHADER}"
