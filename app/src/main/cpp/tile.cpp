@@ -284,7 +284,7 @@ struct Reader {
     /** Lines around the shapes of an area: the sides that only one of its triangles has. */
     void outline(uint32_t style, int64_t list, int64_t first, int64_t count, int64_t from) {
         std::vector<uint32_t> sides;
-        sides.reserve(count);
+        sides.reserve(size_t(count));
         for (int64_t i = first; i < first + count; i += 3) {
             uint32_t k[3];
             for (int c = 0; c < 3; c++)
