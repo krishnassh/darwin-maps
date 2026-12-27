@@ -6,6 +6,9 @@ plugins {
 // Release builds use KEYSTORE (key alias "release") when given, else the debug key.
 val releaseKeystore = System.getenv("KEYSTORE")
 
+// CI numbers each nightly, so that it installs over the one before.
+val nightlyVersionCode = System.getenv("NIGHTLY_VERSION_CODE")?.toInt()
+
 android {
     namespace = "com.darwinmaps.app"
     compileSdk {
@@ -19,6 +22,7 @@ android {
         // Written out, so that F-Droid can read them. Raise both before tagging a release.
         versionCode = 4
         versionName = "0.1.0"
+        manifestPlaceholders["appName"] = "Darwin Maps"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
     }
@@ -42,6 +46,14 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
+        // The release build as an app of its own, installed beside it.
+        create("nightly") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".nightly"
+            versionNameSuffix = "-nightly"
+            manifestPlaceholders["appName"] = "Darwin Maps Nightly"
+            matchingFallbacks += "release"
+        }
     }
 
     // The renderer.
@@ -60,6 +72,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("nightly")) { variant ->
+        nightlyVersionCode?.let { code -> variant.outputs.forEach { it.versionCode.set(code) } }
     }
 }
 

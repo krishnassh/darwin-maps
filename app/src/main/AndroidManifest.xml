@@ -16,7 +16,7 @@
     <application
         android:allowBackup="false"
         android:icon="@drawable/icon"
-        android:label="Darwin Maps">
+        android:label="${appName}">
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
