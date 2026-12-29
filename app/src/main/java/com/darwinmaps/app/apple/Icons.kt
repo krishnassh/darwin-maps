@@ -47,7 +47,7 @@ private fun compressed(data: ByteArray, from: Int): Int {
     try {
         inflater.setInput(data, from, data.size - from)
         val part = ByteArray(1 shl 14)
-        while (!inflater.finished() && inflater.inflate(part) > 0) Unit
+        while (!inflater.finished() && inflater.inflate(part) > 0) {}
         return inflater.bytesRead.toInt()
     } finally {
         inflater.end()
