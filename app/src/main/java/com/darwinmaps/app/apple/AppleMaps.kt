@@ -164,7 +164,12 @@ class AppleMaps(
                     entry.at("highlightExtra").text("line").ifEmpty { byId[id]?.address.orEmpty() }, at,
                     byId[id]?.icon.orEmpty()))
             }
-            full.forEach(::add)
+            // An address has no ID where it is searched for, but has one where it is suggested.
+            for (place in full) {
+                val suggested = found.values.any { it.name == place.name && distanceOnEarth(
+                    it.location.lat, it.location.lon, place.location.lat, place.location.lon) < 300 }
+                if (PlaceDetails.hasPage(place.id) || !suggested) add(place)
+            }
             return found.values.toList()
         }
 

@@ -40,6 +40,16 @@ class AppleMapsTest {
     }
 
     @Test
+    fun listsASuggestedAddressOnce() {
+        val answer = JSONObject("""{
+         "globalResult":{"autocompleteResult":{"sections":[{"entries":[
+           {"highlightMain":{"line":"1 King St"},"address":{"opaqueGeoId":"3","center":{"lat":5,"lng":6}}}]}]}},
+         "mapsResult":[{"place":{"component":[{"value":[{"addressObject":{"shortAddress":"Pune","formattedAddressLines":["1 King St"]}}]},
+           {"value":[{"placeInfo":{"center":{"lat":5.0001,"lng":6}}}]}]}}]}""")
+        assertEquals(listOf("3"), AppleMaps.places(answer, 10).map { it.id })
+    }
+
+    @Test
     fun readsPlacesInFull() {
         val answer = JSONObject("""{"mapsResult":[
          {"place":{"muid":"1","component":[{"value":[{"entity":{"name":[{"stringValue":"No position"}]}}]}]}},

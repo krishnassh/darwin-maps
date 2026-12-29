@@ -51,7 +51,7 @@ private const val LOOKUP = 5
 
 /** The parts of a place that can be asked for, by Apple's numbers. */
 private val LISTED = listOf(1, 2, 4, 5)
-private val CARD = listOf(1, 2, 4, 5, 6, 15, 22, 23, 54, 64, 65, 66, 83, 84, 86, 89, 94, 96)
+private val CARD = listOf(1, 2, 4, 5, 6, 15, 16, 22, 23, 54, 64, 65, 66, 83, 84, 86, 89, 94, 96)
 
 /** How many of a part to send, where one is not enough. */
 private val MANY = mapOf(6 to 10, 65 to 10, 84 to 20, 94 to 20)
