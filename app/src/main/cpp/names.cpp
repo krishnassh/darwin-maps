@@ -376,8 +376,8 @@ Picture Placer::plated(int width, int height, float density, Color fill, Color r
     const float corner = 3.5f * density, thick = density;
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
-            const float dx = std::max(std::abs(float(x) + .5f - width / 2.f) - (width / 2.f - corner), 0.f);
-            const float dy = std::max(std::abs(float(y) + .5f - height / 2.f) - (height / 2.f - corner), 0.f);
+            const float dx = std::max(std::abs(float(x) + .5f - float(width) / 2) - (float(width) / 2 - corner), 0.f);
+            const float dy = std::max(std::abs(float(y) + .5f - float(height) / 2) - (float(height) / 2 - corner), 0.f);
             const float out = std::hypot(dx, dy) - corner;
             const float cover = std::clamp(.5f - out, 0.f, 1.f), inside = std::clamp(.5f - out - thick, 0.f, 1.f);
             uint8_t* p = &made->pixels[(size_t(y) * width + x) * 4];
