@@ -145,17 +145,6 @@ uint64_t spot(uint64_t key, double x, double y, double fine) {
 } // namespace
 
 /** All that could be shown: names, road signs and the arrows of one-way streets on the screen. */
-/**
- * Whether a place is one that someone driving looks for: parking and gas, charging, hospitals' red and parks, told
- * apart by the colour of their discs. Towns and landmarks have no disc, and stay.
- */
-bool forDrivers(Color disc) {
-    for (uint32_t kept : {0x3b92f0, 0x65a1fd, 0x2ac59c, 0x3bb1a0, 0x47bf38, 0x3bb183, 0xff6a6c, 0xf3757b})
-        if (disc == rgba(kept))
-            return true;
-    return !disc;
-}
-
 std::vector<Placer::Candidate> Placer::candidates(const std::vector<Source>& sources, const Camera& camera, bool driving) const {
     std::vector<Candidate> all;
     // Names are cut off at the edge rather than popping up inside it.
@@ -178,7 +167,7 @@ std::vector<Placer::Candidate> Placer::candidates(const std::vector<Source>& sou
             // Apple says from which zoom each name is to be seen.
             if (name.ranked && name.from > zoom)
                 continue;
-            if (driving && source.kind == PLACE && !forDrivers(name.at(int(zoom)).disc))
+            if (driving && source.kind == PLACE && !name.at(int(zoom)).forDrivers)
                 continue;
             // Rivers are not drawn this far out.
             const bool alongLine = name.line.size() > 2;
@@ -208,7 +197,7 @@ std::vector<Placer::Candidate> Placer::candidates(const std::vector<Source>& sou
             c.rank = zoom - .8f;
             if (!add(c, source, s.x, s.y, 0, .5f))
                 continue;
-            c.same = hash(s.icon);
+            c.same = hash(s.text);
             c.key = spot(c.same, c.x, c.y, 1e6);
             keep(c);
         }
@@ -279,36 +268,11 @@ std::vector<Item> Placer::place(const std::vector<Source>& sources, const Camera
         now[c.key] = item.side;
         out.push_back(std::move(item));
     }
-    if (zoom >= 15.5f)
-        addSpecks(all, camera, dark, now, grid, out);
     before = std::move(now);
     return out;
 }
 
-/** Places without room for their name are small dots, once all the names have found theirs. */
-void Placer::addSpecks(const std::vector<Candidate>& all, const Camera& camera, bool dark,
-                       const std::unordered_map<uint64_t, Side>& named, Grid& grid, std::vector<Item>& out) {
-    const float r = 3.5f * camera.density;
-    for (const Candidate& c : all) {
-        if (!c.name || c.source->kind != PLACE || named.count(c.key))
-            continue;
-        const NameLook& look = c.name->at(int(std::lround(camera.zoom)));
-        const Grid::Box box{c.at.x - r, c.at.y - r, c.at.x + r, c.at.y + r};
-        if (!look.disc || !grid.free(box))
-            continue;
-        grid.take(box);
-        Item item;
-        item.key = mix(c.key, 7);
-        item.source = *c.source;
-        item.name = c.name;
-        item.x = c.x;
-        item.y = c.y;
-        item.icon = speck(look.disc, camera.density, dark);
-        out.push_back(std::move(item));
-    }
-}
-
-std::shared_ptr<Painted> Placer::write(const Name& name, const Camera& camera) {
+std::shared_ptr<Painted> Placer::write(const Name& name, const Camera& camera, Color tint) {
     // As in Apple's map, writing changes its size once for each zoom, and so stays sharp.
     const int zoom = int(std::lround(camera.zoom));
     if (name.painted && name.painted->zoom == zoom)
@@ -321,7 +285,7 @@ std::shared_ptr<Painted> Placer::write(const Name& name, const Camera& camera) {
               look.spacing / 52,
               std::max(.75f, look.halo) * 1.3f * camera.density,
               (look.bold ? BOLD : 0) | (look.italic ? ITALIC : 0) | (look.narrow ? NARROW : 0),
-              look.color,
+              tint ? tint : look.color,
               look.haloColor};
     auto wide = [&](const std::u16string& s) {
         return host.measure(s, p->pen);
@@ -400,105 +364,26 @@ Picture Placer::dot(float across, bool ring, bool dark) {
     return made;
 }
 
-namespace {
-/** Puts a colour with some cover on a pixel that is empty so far. */
-void put(uint8_t* p, float r, float g, float b, float cover) {
-    p[0] = uint8_t(std::lround(r * cover));
-    p[1] = uint8_t(std::lround(g * cover));
-    p[2] = uint8_t(std::lround(b * cover));
-    p[3] = uint8_t(std::lround(255 * cover));
-}
-} // namespace
-
-/** A place that is there, but has no room for its name. */
-Picture Placer::speck(Color color, float density, bool dark) {
-    auto& made = specks[uint64_t(color) << 1 | dark];
+/** A rounded rectangle with a thin rim. */
+Picture Placer::plated(int width, int height, float density, Color fill, Color rim) {
+    auto& made = plates[uint64_t(width) << 40 | uint64_t(height) << 24 | (fill & 0xffffff)];
     if (made)
         return made;
     made = std::make_shared<Sprite>();
-    const float r = 1.6f * density, edge = r + .6f * density;
-    const int size = made->width = made->height = int(std::ceil(edge * 2)) + 2;
-    made->pixels.resize(size_t(size) * size * 4);
-    const float middle = float(size - 1) / 2, rim = dark ? 22 : 255;
-    for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++) {
-            const float away = std::hypot(float(x) - middle, float(y) - middle);
-            const float in = std::clamp(r - away + .5f, 0.f, 1.f),
-                        whole = std::clamp(edge - away + .5f, 0.f, 1.f) * (dark ? .7f : .55f);
-            auto mixed = [&](int shift) {
-                return float(color >> shift & 255) * in + rim * (1 - in);
-            };
-            put(&made->pixels[(size_t(y) * size + x) * 4], mixed(0), mixed(8), mixed(16), std::max(in, whole));
-        }
-    return made;
-}
-
-/**
- * Apple's web icons are shaded, with a ring and a shadow, where its app has them flat: takes
- * the sign out of one, and puts it on a disc of one colour, sharp at this screen's density.
- */
-Picture Placer::flat(const std::string& icon, const Sprite& from, Color disc, float density, bool dark) {
-    auto& made = flats[icon + (dark ? "|n" : "|d") + std::to_string(disc)];
-    if (made)
-        return made;
-    // The disc without its ring, in the picture that Apple sends.
-    const float R = float(from.width) * 25 / 82;
-    auto pixel = [&](float x, float y) {
-        const int px = std::clamp(int(x), 0, from.width - 1), py = std::clamp(int(y), 0, from.height - 1);
-        return &from.pixels[(size_t(py) * from.width + px) * 4];
-    };
-    // How far each pixel is from the shade that the disc has at its height.
-    std::vector<float> sign(size_t(from.width) * from.height);
-    float most = 0;
-    for (int y = 0; y < from.height; y++) {
-        const float dy = float(y) + .5f - from.cy;
-        if (std::abs(dy) > R * .8f)
-            continue;
-        const float half = std::sqrt(R * R - dy * dy);
-        const uint8_t *a = pixel(from.cx - half * .9f, float(y)), *b = pixel(from.cx + half * .9f, float(y));
-        for (int x = 0; x < from.width; x++) {
-            if (std::hypot(float(x) + .5f - from.cx, dy) > R * .82f)
-                continue;
-            const uint8_t* p = pixel(float(x), float(y));
-            float sum = 0;
-            for (int c = 0; c < 3; c++) {
-                const float d = p[c] - (a[c] + b[c]) / 2.f;
-                sum += d * d;
-            }
-            most = std::max(most, sign[size_t(y) * from.width + x] = std::sqrt(sum));
-        }
-    }
-    made = std::make_shared<Sprite>();
-    const float r = 8.25f * density, edge = r + (dark ? .75f * density : 0);
-    const int size = made->width = made->height = int(std::ceil(edge * 2)) + 2;
-    made->pixels.resize(size_t(size) * size * 4);
-    made->cx = made->cy = float(size) / 2;
-    made->across = 2 * r;
-    const float middle = float(size) / 2, k = R / r, ink = dark ? 13 : 255, blue = dark ? 22 : 255;
-    auto at = [&](float x, float y) {
-        x = std::clamp(x - .5f, 0.f, float(from.width) - 1.001f);
-        y = std::clamp(y - .5f, 0.f, float(from.height) - 1.001f);
-        const int l = int(x), t = int(y);
-        const float u = x - float(l), v = y - float(t);
-        const float* s = &sign[size_t(t) * from.width + l];
-        return (s[0] * (1 - u) + s[1] * u) * (1 - v) + (s[from.width] * (1 - u) + s[from.width + 1] * u) * v;
-    };
-    for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++) {
-            const float dx = float(x) + .5f - middle, dy = float(y) + .5f - middle, away = std::hypot(dx, dy);
-            const float in = std::clamp(r - away + .5f, 0.f, 1.f),
-                        whole = std::max(in, std::clamp(edge - away + .5f, 0.f, 1.f) * (dark ? .8f : 0));
-            float cover = 0;
-            if (most > 40)
-                for (int i = 0; i < 9; i++)
-                    cover += at(from.cx + (dx + float(i % 3 - 1) / 3) * k, from.cy + (dy + float(i / 3 - 1) / 3) * k) /
-                             most / 9;
-            cover = std::clamp((cover - .08f) / .84f, 0.f, 1.f);
-            // Past the disc's edge there is only the dark rim that it has by night.
-            const float sheet = in * (1 - cover);
-            put(&made->pixels[(size_t(y) * size + x) * 4], float(disc & 255) * sheet + ink * (1 - sheet),
-                float(disc >> 8 & 255) * sheet + ink * (1 - sheet),
-                float(disc >> 16 & 255) * sheet + blue * (1 - sheet), whole);
+    made->width = width;
+    made->height = height;
+    made->pixels.resize(size_t(width) * height * 4);
+    const float corner = 3.5f * density, thick = density;
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            const float dx = std::max(std::abs(float(x) + .5f - width / 2.f) - (width / 2.f - corner), 0.f);
+            const float dy = std::max(std::abs(float(y) + .5f - height / 2.f) - (height / 2.f - corner), 0.f);
+            const float out = std::hypot(dx, dy) - corner;
+            const float cover = std::clamp(.5f - out, 0.f, 1.f), inside = std::clamp(.5f - out - thick, 0.f, 1.f);
+            uint8_t* p = &made->pixels[(size_t(y) * width + x) * 4];
+            for (int c = 0; c < 3; c++)
+                p[c] = uint8_t(float(fill >> 8 * c & 255) * inside + float(rim >> 8 * c & 255) * (cover - inside));
+            p[3] = uint8_t(255 * cover);
         }
     return made;
 }
@@ -541,24 +426,45 @@ bool Placer::arrow(const Candidate& c, Item& item, const Camera& camera, Grid& g
     return true;
 }
 
+/** A road's number on a small plate. */
 bool Placer::shield(const Candidate& c, Item& item, const Camera& camera, Grid& grid, bool dark) {
-    item.icon = host.picture(c.shield->icon, dark);
-    if (!item.icon || !item.icon->width)
-        return false;
-    item.iconScale = camera.density / 2;
-    const float w = float(item.icon->width) * item.iconScale / 2 + 14 * camera.density;
-    const float h = float(item.icon->height) * item.iconScale / 2 + 14 * camera.density;
-    const Grid::Box box{c.at.x - w, c.at.y - h, c.at.x + w, c.at.y + h};
+    const float d = camera.density;
+    auto p = std::make_shared<Painted>();
+    p->size = 10 * d;
+    const Color plate = dark ? rgba(0x3a3a3c) : rgba(0xffffff), rim = dark ? rgba(0x8e8e93) : rgba(0x9a9a9e);
+    p->pen = {p->size, 0, .1f, BOLD, dark ? rgba(0xf2f2f7) : rgba(0x333333), plate};
+    p->lines = c.shield->text;
+    p->width = host.measure(p->lines, p->pen);
+    p->height = p->size * 1.12f;
+    const int w = int(std::ceil(p->width + 8 * d)), h = int(std::ceil(p->height + 3 * d));
+    const Grid::Box box{c.at.x - w / 2.f - 14 * d, c.at.y - h / 2.f - 14 * d, c.at.x + w / 2.f + 14 * d,
+                        c.at.y + h / 2.f + 14 * d};
     if (!grid.free(box))
         return false;
     grid.take(box);
+    item.icon = plated(w, h, d, plate, rim);
+    item.painted = p;
+    paint(item, 0);
     return true;
 }
 
 bool Placer::beside(const Candidate& c, Item& item, const Camera& camera, Grid& grid, bool dark) {
     const float d = camera.density, x = c.at.x, y = c.at.y;
     const NameLook& look = c.name->at(int(std::lround(camera.zoom)));
-    item.painted = write(*c.name, camera);
+    Picture badge;
+    Color tint = 0;
+    if (look.dot <= 0 && !look.icon.empty()) {
+        badge = host.picture("poi/" + std::to_string(look.zoom) + "/" + look.icon, dark);
+        if (!badge)
+            return false;
+        if (look.tinted && badge->width >= 8) {
+            // The disc's colour, deeper on the pale ground of the day and paler by night.
+            const uint8_t* p = &badge->pixels[(size_t(badge->height / 2) * badge->width + badge->width / 8) * 4];
+            auto shade = [&](int i) { return uint32_t(dark ? p[i] + (255 - p[i]) / 4 : p[i] * 4 / 5); };
+            tint = rgba(shade(0) << 16 | shade(1) << 8 | shade(2));
+        }
+    }
+    item.painted = write(*c.name, camera, tint);
     const float w = item.painted->width, h = item.painted->height, em = item.painted->size;
     auto fits = [&](float l, float t, float pad) {
         const Grid::Box box{l - pad, t - pad * .6f, l + w + pad, t + h + pad * .6f};
@@ -597,17 +503,11 @@ bool Placer::beside(const Candidate& c, Item& item, const Camera& camera, Grid& 
         return true;
     }
 
-    item.icon = host.picture("poi/" + std::to_string(look.zoom) + "/" + look.icon, dark);
-    if (!item.icon)
-        return false;
+    item.icon = badge;
     outline(*item.icon);
     // Landmarks have big pictures, and stations square ones. Their names stand below.
     const bool below = item.icon->width > 130 || item.icon->square;
     item.iconScale = d / 3;
-    if (look.disc && !below) {
-        item.icon = flat(look.icon, *item.icon, look.disc, d, dark);
-        item.iconScale = 1;
-    }
     const float r = std::max(8 * d, item.icon->across * item.iconScale / 2);
     if (!grid.free({x - r, y - r, x + r, y + r}))
         return false;
@@ -632,7 +532,7 @@ bool Placer::beside(const Candidate& c, Item& item, const Camera& camera, Grid& 
 
 bool Placer::along(const Candidate& c, Item& item, const Camera& camera, Grid& grid) {
     const Path path(*c.name, c.source->id, camera);
-    item.painted = write(*c.name, camera);
+    item.painted = write(*c.name, camera, 0);
     const float w = item.painted->width, h = item.painted->height * .55f + 2.5f * camera.density;
     if (path.length < w * .95f)
         return false;

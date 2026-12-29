@@ -84,8 +84,8 @@ struct NameLook {
     /** Height of the writing, width of the pale edge and space between letters, in dp. */
     float size = 10, halo = 0, spacing = 0;
     Color color = 0, haloColor = 0;
-    /** What a place's round icon is filled with, or 0 to leave the icon as it comes. */
-    Color disc = 0;
+    /** Whether it is written in the colour of its icon, and whether someone driving looks for it. */
+    bool tinted = false, forDrivers = true;
     bool bold = false, italic = false, narrow = false;
     /** The size of a town's dot in dp, or 0 for none. */
     float dot = 0;
@@ -110,7 +110,8 @@ struct Name {
 };
 
 struct Shield {
-    std::string icon;
+    /** The number of the road. */
+    std::u16string text;
     float x, y;
 };
 

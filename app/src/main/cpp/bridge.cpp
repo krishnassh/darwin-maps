@@ -319,8 +319,6 @@ JNIEXPORT jobjectArray JNICALL Java_com_darwinmaps_app_map_TileNames_pictures(JN
         for (const NameLook& l : n.looks)
             if (!l.icon.empty())
                 found.insert("poi/17/" + l.icon);
-    for (const Shield& s : tile->shields)
-        found.insert(s.icon);
     const jobjectArray out = e->NewObjectArray(jsize(found.size()), e->FindClass("java/lang/String"), nullptr);
     jsize i = 0;
     for (const auto& name : found) {

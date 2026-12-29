@@ -26,6 +26,7 @@ constexpr uint32_t VISIBLE = 91, FILL = 92, CASING = 93, WIDTH = 94, CASING_WIDT
                    PRIORITY = 158, DASH = 300;
 // Attributes of a feature.
 constexpr uint32_t ROAD_CLASS = 1, CATEGORY = 6, MIN_ZOOM = 85;
+constexpr std::uint32_t GROUP = 82, LABEL_SOURCE = 213;
 
 /** A point in the tile's units, y down. */
 struct P {
@@ -472,6 +473,7 @@ struct Reader {
                     if (!shown(v) || (key.kind != PLACE && !shown(v, TEXT_SHOWN)))
                         continue;
                     l = nameLook(v, z);
+                    l.tinted = v.integer(LABEL_SOURCE) == 5 || v.integer(LABEL_SOURCE) == 6;
                     upper = v.integer(UPPERCASE);
                     priority = number(v, PRIORITY, priority);
                     const std::string dot = word(v, DOT);
@@ -484,6 +486,7 @@ struct Reader {
                     l.bold = true;
                     l.halo = 1.5f;
                     l.color = key.dark ? rgba(0xd0d0d0) : rgba(0x333333);
+                    l.tinted = true;
                     l.haloColor = key.dark ? rgba(0x1c1c1e, 0xcc) : rgba(0xf8f8f6, 0xcc);
                 } else
                     continue;
@@ -491,8 +494,12 @@ struct Reader {
                     continue;
                 if (first < 0)
                     first = z;
-                if (l.dot == 0 && category && key.kind == PLACE)
+                if (l.dot == 0 && category && key.kind == PLACE) {
                     l.icon = described(layer.attrs[list]);
+                    // Drivers look for parks, hospitals, and parking and fuel.
+                    const auto* group = apple::attrValue(layer.attrs[list], GROUP);
+                    l.forDrivers = group && (*group == 7 || *group == 9 || *group == 10);
+                }
                 n.looks.push_back(std::move(l));
             }
             if (n.looks.empty())
@@ -525,9 +532,8 @@ struct Reader {
                 if (line.empty() || label.text.empty() || label.text.size() > 12)
                     continue;
                 const P p = line[line.size() / 2];
-                const std::string icon = "shield/" + std::to_string(label.shield) + "/" + label.text;
-                if (p.x >= 0 && p.y >= 0 && p.x < EXTENT && p.y < EXTENT && signs.insert(icon).second)
-                    tile.shields.push_back({icon, p.x, p.y});
+                if (p.x >= 0 && p.y >= 0 && p.x < EXTENT && p.y < EXTENT && signs.insert(label.text).second)
+                    tile.shields.push_back({utf16(label.text), p.x, p.y});
                 continue;
             }
             if (!done.insert(label.first).second)

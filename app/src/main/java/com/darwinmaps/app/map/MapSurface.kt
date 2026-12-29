@@ -21,8 +21,6 @@ import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import com.darwinmaps.app.apple.AppleTiles
 import com.darwinmaps.app.apple.StatusException
-import com.darwinmaps.app.apple.discIn
-import com.darwinmaps.app.apple.flatIcon
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
@@ -168,7 +166,7 @@ class MapSurface(
         offline,
         apple::ready,
     )
-    private val pictureFiles = DiskCache(context.cacheDir.resolve("pictures-$language"), 20L shl 20)
+    private val pictureFiles = DiskCache(context.cacheDir.resolve("icons"), 20L shl 20)
     private val pictures = ConcurrentHashMap<String, Picture>()
     private val asked = ConcurrentHashMap.newKeySet<String>()
 
@@ -283,24 +281,14 @@ class MapSurface(
         return null
     }
 
-    /** Apple's icon for a kind of place, large, or null if it has none or can't be reached. */
+    /** Apple's icon for a kind of place, or null if it has none or can't be reached. */
     suspend fun icon(name: String, dark: Boolean): Bitmap? = withContext(Dispatchers.IO) {
         val picture = "poi/17/$name"
-        suspend fun whole(dark: Boolean): Bitmap? {
-            val key = "$dark/$picture"
-            val data = pictureFiles.read(key) ?: offline.picture(picture, dark) ?: apple.picture(picture, dark).also { pictureFiles.write(key, it) }
-            return BitmapFactory.decodeByteArray(data, 0, data.size)
-        }
-        fun pixels(of: Bitmap) = IntArray(of.width * of.height).also { of.getPixels(it, 0, of.width, 0, 0, of.width, of.height) }
+        val key = "$dark/$picture"
         try {
-            // The one for the day has the clearer colours. Both become the same flat icon.
-            val day = whole(false) ?: return@withContext null
-            flatIcon(pixels(day), day.width, FLAT_ICON, dark)?.let {
-                return@withContext Bitmap.createBitmap(it, FLAT_ICON, FLAT_ICON, Bitmap.Config.ARGB_8888)
-            }
-            val own = if (dark) whole(true) ?: day else day
-            val (left, top, size) = discIn(pixels(own), own.width)
-            Bitmap.createBitmap(own, left, top, size, size)
+            val data = pictureFiles.read(key) ?: offline.picture(picture, dark)
+                ?: apple.picture(picture, dark).also { pictureFiles.write(key, it) }
+            BitmapFactory.decodeByteArray(data, 0, data.size)
         } catch (e: IOException) {
             null
         }
@@ -603,8 +591,6 @@ class MapSurface(
         const val QUICK = 100
         /** Across the narrow side of the screen. */
         const val MOST_PIXELS = 1200
-        /** Across a place's icon in the lists, in pixels. */
-        const val FLAT_ICON = 216
         /** Milliseconds before a picture that couldn't be had is asked for again. */
         const val PICTURE_PATIENCE = 10_000L
     }

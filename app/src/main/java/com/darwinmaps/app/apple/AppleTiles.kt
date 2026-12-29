@@ -155,6 +155,8 @@ class AppleTiles(private val http: OkHttpClient, private val folder: File, priva
     private var since = 0L
     /** The name of the stylesheet that has been taken. */
     private var styled: String? = null
+    private val packing = Mutex()
+    private var packs: IconPacks? = null
 
     /** Sees to it that tiles can be read, from what is kept if that is all there is. */
     suspend fun ready() {
@@ -260,22 +262,36 @@ class AppleTiles(private val http: OkHttpClient, private val folder: File, priva
         if (String(data, 0, minOf(data.size, 5)) == "EMPTY") ByteArray(0) else data
     }
 
-    /** The picture a tile names, or nothing if there is none. Not drawn yet. */
-    suspend fun picture(name: String, dark: Boolean): ByteArray = throw StatusException("picture", 404)
-}
+    /** The picture a tile names. Road signs are not drawn from Apple's yet. */
+    suspend fun picture(name: String, dark: Boolean): ByteArray {
+        if (!name.startsWith("poi/")) throw StatusException("picture", 404)
+        val packs = icons()
+        return withContext(Dispatchers.Default) { packs.draw(name.substringAfterLast('/')) }
+            ?: throw StatusException("picture", 404)
+    }
 
-/**
- * Where the disc is in a large icon, which leaves room for a shadow and mostly has a pale ring
- * that belongs on the map: its left and top edge and its size. The pixels hold their alpha highest.
- */
-fun discIn(pixels: IntArray, width: Int): IntArray {
-    val solid = pixels.indices.filter { pixels[it] ushr 24 > 200 }
-    if (solid.isEmpty()) return intArrayOf(0, 0, width)
-    val left = solid.minOf { it % width }
-    val right = solid.maxOf { it % width } + 1
-    val top = solid.first() / width
-    val bottom = solid.last() / width + 1
-    // Pictures of landmarks fill more of the image than the plain discs do.
-    val size = if (width < 100) width * 50 / 82 else (right - left) * 93 / 100
-    return intArrayOf((left + right - size) / 2, (top + bottom - size) / 2, size)
+    private suspend fun icons(): IconPacks = packing.withLock {
+        packs ?: run {
+            val manifest = manifest()
+            suspend fun pack(pattern: String): ByteArray = withContext(Dispatchers.IO) {
+                val named = manifest.resources.firstOrNull { it.scale <= 1 && Regex(pattern).matches(it.name) }
+                    ?: throw IOException("Apple names no icons")
+                val file = File(folder, named.name)
+                if (file.exists()) return@withContext file.readBytes()
+                val bytes = get(manifest.base + "icon/" + named.name, "icons").bytes
+                if (named.sha1.isNotEmpty() && hex(MessageDigest.getInstance("SHA-1").digest(bytes)) != named.sha1)
+                    throw IOException("The icons are not the ones named")
+                keep(file, bytes)
+                // Older ones are of no further use.
+                folder.listFiles()?.forEach {
+                    if (it.name != named.name && Regex(pattern).matches(it.name)) it.delete()
+                }
+                bytes
+            }
+            val kinds = pack("Default-\\d+\\.iconmappack")
+            val looks = pack("Default_Icons-\\d+\\.iconconfigpack")
+            val signs = pack("Default_Icons-\\d+\\.icondatapack")
+            withContext(Dispatchers.Default) { IconPacks(kinds, looks, signs) }.also { packs = it }
+        }
+    }
 }

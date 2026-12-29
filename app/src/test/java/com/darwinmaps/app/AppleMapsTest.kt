@@ -1,7 +1,5 @@
 package com.darwinmaps.app
 
-import com.darwinmaps.app.apple.discIn
-import com.darwinmaps.app.apple.flatIcon
 import com.darwinmaps.app.apple.AppleMaps
 import com.darwinmaps.app.apple.Directions
 import com.darwinmaps.app.apple.Dispatcher
@@ -404,28 +402,5 @@ class AppleMapsTest {
     fun writesLengths() {
         assertEquals("1.7 mi", PlaceDetails.factValue(2.73741, "kilometers", true))
         assertEquals("35 km", PlaceDetails.factValue(35.0, "kilometers", false))
-    }
-
-    @Test
-    fun findsTheDiscInAnIcon() {
-        val pixels = IntArray(82 * 82)
-        for (y in 6..55) for (x in 16..65) pixels[y * 82 + x] = 0xff shl 24
-        assertEquals(listOf(16, 6, 50), discIn(pixels, 82).toList())
-        assertEquals(listOf(0, 0, 82), discIn(IntArray(82 * 82), 82).toList())
-    }
-
-    @Test
-    fun makesIconsFlat() {
-        // A white square on Apple's shaded orange.
-        val pixels = IntArray(82 * 82)
-        for (y in 6..55) for (x in 16..65) pixels[y * 82 + x] =
-            if (x in 34..47 && y in 24..37) -1 else (0xff shl 24) or 0xfc7c21 + (y - 31)
-        val day = flatIcon(pixels, 82, 100, false)!!
-        assertEquals(0xffff9b3b.toInt(), day[10 * 100 + 50])
-        assertEquals(0xffff9b3b.toInt(), day[85 * 100 + 50])
-        assertEquals(-1, day[50 * 100 + 50])
-        val night = flatIcon(pixels, 82, 100, true)!!
-        assertEquals(listOf(0xfff6883d.toInt(), 0xff0d0d16.toInt()), listOf(night[50 * 100 + 10], night[50 * 100 + 50]))
-        assertEquals(null, flatIcon(IntArray(183 * 183), 183, 100, false))
     }
 }

@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.darwinmaps.app.apple.signColor
 
 /** Finds Apple's icon by its name, for the night or not. Null if there is none. */
 typealias IconSource = suspend (name: String, dark: Boolean) -> ImageBitmap?
@@ -36,7 +35,7 @@ fun Disc(icon: ImageVector, colors: Pair<Color, Color>, size: Dp = 32.dp) {
     Box(
         Modifier.size(size).background(if (dark) colors.second else colors.first, PillShape),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, color = Color(signColor(dark)), size = size * 0.6f) }
+    ) { Icon(icon, null, color = if (dark) Color(0xFF0D0D16) else Color.White, size = size * 0.6f) }
 }
 
 /** Apple's own icon for the kind of [place], or a pin. */

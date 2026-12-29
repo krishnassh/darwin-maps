@@ -12,8 +12,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** What the iPhone's location services call themselves. */
-
 private const val IOS_BUILD = "26.1.23B85"
 
 /**

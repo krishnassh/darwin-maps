@@ -84,24 +84,20 @@ private:
     struct Grid;
     struct Candidate;
     std::vector<Candidate> candidates(const std::vector<Source>& sources, const Camera& camera, bool driving) const;
-    void addSpecks(const std::vector<Candidate>& all, const Camera& camera, bool dark,
-                   const std::unordered_map<uint64_t, Side>& named, Grid& grid, std::vector<Item>& out);
     bool beside(const Candidate&, Item&, const Camera&, Grid&, bool dark);
     bool along(const Candidate&, Item&, const Camera&, Grid&);
     bool shield(const Candidate&, Item&, const Camera&, Grid&, bool dark);
-    std::shared_ptr<Painted> write(const Name&, const Camera&);
+    std::shared_ptr<Painted> write(const Name&, const Camera&, Color tint);
     void paint(Item&, int align);
     bool arrow(const Candidate&, Item&, const Camera&, Grid&, bool dark);
     Picture dot(float across, bool ring, bool dark);
     Picture pointer(float density, bool dark);
-    Picture flat(const std::string& icon, const Sprite& from, Color disc, float density, bool dark);
-    Picture speck(Color color, float density, bool dark);
+    Picture plated(int width, int height, float density, Color fill, Color rim);
     Host& host;
     std::unordered_map<uint64_t, Side> before;
     std::unordered_map<int, Picture> dots;
     Picture pointers[2];
-    std::unordered_map<std::string, Picture> flats;
-    std::unordered_map<uint64_t, Picture> specks;
+    std::unordered_map<uint64_t, Picture> plates;
 };
 
 /** Corners of sprites on their way to the chip. */
