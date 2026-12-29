@@ -427,6 +427,8 @@ class AppleMaps(
                 .replace("{c}", "bb").replace("{f}", "jpg")
         }
 
+        private val TRANSPORT = mapOf("driving" to "AUTOMOBILE", "walking" to "WALKING", "cycling" to "BICYCLE")
+
         fun routes(answer: JSONObject, mode: String): List<Route> = answer.optJSONArray("waypointRoute").objects()
             // Never pass off a road route as a walking or cycling one.
             .filter { it.text("transportType") == TRANSPORT[mode] }
