@@ -13,7 +13,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** What the iPhone's location services call themselves. */
-const val IOS_USER_AGENT = "geod/1 CFNetwork/3826.400.120 Darwin/25.1.0"
 
 private const val IOS_BUILD = "26.1.23B85"
 

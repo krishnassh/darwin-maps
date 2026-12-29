@@ -60,6 +60,8 @@ suspend fun OkHttpClient.send(request: Request): Body = suspendCancellableCorout
     })
 }
 
+/** What the iPhone's own map service calls itself. */
+const val IOS_USER_AGENT = "geod/1 CFNetwork/3826.400.120 Darwin/25.1.0"
 private const val MANIFEST = "https://gspe35-ssl.ls.apple.com/geo_manifest/dynamic/config?application=geod" +
     "&application_version=1&country_code=US&hardware=iPhone17,1&os=ios&os_build=24B156&os_version=27.2.1"
 private const val SECRET = "4cjLaD4jGRwlQ9U"
