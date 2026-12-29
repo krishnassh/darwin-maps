@@ -2,7 +2,7 @@
 
 ### Darwin Maps
 
-An unofficial client of Apple Maps for Android, works by scraping [maps.apple.com](https://maps.apple.com) straight from the phone and draws it on screen with its own Vulkan renderer. Downloaded maps work offline, with turn-by-turn navigation.
+An unofficial client of Apple Maps for Android, asks Apple's map servers straight from the phone, much as an iPhone does, and draws it on screen with its own Vulkan renderer. Downloaded maps work offline, with turn-by-turn navigation.
 
 it does not require any kind of api key from apple.
 
@@ -37,3 +37,7 @@ it does not require any kind of api key from apple.
 Darwin Maps isn't affiliated with, endorsed by or sponsored by Apple in any way. Apple and Apple Maps are trademarks of Apple Inc.
 
 [Releases](https://github.com/krishnassh/darwin-maps/releases) · [License](LICENSE)
+
+### Thanks
+
+How the iPhone asks for its map, and how to read the answers, comes from [IvanChanPing/iosmaps-core](https://github.com/IvanChanPing/iosmaps-core), used with the author's permission, and for Look Around from [sk-zk/streetlevel](https://github.com/sk-zk/streetlevel).

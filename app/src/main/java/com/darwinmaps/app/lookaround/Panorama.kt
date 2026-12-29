@@ -1,12 +1,14 @@
 package com.darwinmaps.app.lookaround
 
 import com.darwinmaps.app.LatLon
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import com.darwinmaps.app.apple.PbField
+import com.darwinmaps.app.apple.readProto
+import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.atan2
-import kotlin.math.hypot
-import kotlin.math.sqrt
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sinh
 
 /**
  * One of the six pictures of a panorama: a piece of a sphere, [width] radians wide, as high as
@@ -35,85 +37,79 @@ class Panorama(
     }
 }
 
-/**
- * Reads the answer to "mpoint", which is a FlatBuffer: the panorama nearest to the asked point,
- * or nothing where there is no coverage.
- */
-fun parsePanorama(answer: ByteArray): Panorama? {
-    val root = Table.root(answer)
-    val pano = root.tables(2).firstOrNull() ?: return null
-    // Where it is, in metres from the middle of the Earth.
-    val at = pano.position(2) ?: return null
-    val faces = pano.tables(3)
-    if (faces.size != 6) return null
-    return Panorama(
-        pano.long(0), pano.int(10).toLong() and 0xFFFFFFFFL, location(pano.double(at), pano.double(at + 8), pano.double(at + 16)),
-        pano.long(6),
-        faces.mapIndexed { i, face ->
-            // The data turns anticlockwise. The sky and the ground are square to the first face.
-            val azimuth = -(if (i < 4) face else faces[0]).float(1).toDouble()
-            Face(azimuth, if (i < 4) elevation(face) else 0.0, face.float(4).toDouble())
-        })
-}
+/** The zoom of the tiles that say where there are panoramas. */
+const val COVERAGE_ZOOM = 17
+
+private fun List<PbField>.field(number: Int) = firstOrNull { it.number == number }
+private fun List<PbField>.int(number: Int) = field(number)?.value?.toInt() ?: 0
+private fun List<PbField>.double(number: Int) = field(number)?.double ?: 0.0
+
+/** How one of the cameras sees: how wide and high its picture is, how far up it looks, and which way. */
+private class Lens(val width: Double, val height: Double, val elevation: Double, val yaw: Double)
 
 /**
- * How far above the horizon the middle of a side face is. It isn't told outright, but the face
- * comes with the corners of the flat shape that holds it, which is as far off centre.
+ * Reads what there is on one tile: the panoramas in tile [x], [y] of zoom [COVERAGE_ZOOM]. The message and what
+ * its numbers mean are as worked out by sk-zk/streetlevel (MIT).
  */
-private fun elevation(face: Table): Double {
-    val corners = face.table(3)?.vectors(1).orEmpty().filter { it[2] < 0 }
-    if (corners.isEmpty()) return USUAL_ELEVATION
-    val side = corners.maxOf { it[0] / -it[2] }.toDouble()
-    val scale = sqrt(1 + side * side)
-    val top = atan(corners.maxOf { it[1] / -it[2] } / scale)
-    val bottom = atan(corners.minOf { it[1] / -it[2] } / scale)
-    return (top + bottom) / 2
+fun parseCoverage(data: ByteArray, x: Int, y: Int): List<Panorama> {
+    val tile = readProto(data)
+    val builds = tile.filter { it.number == 4 }.map { it.fields().field(3)?.value ?: 0L }
+    val cameras = tile.filter { it.number == 5 }.map { camera ->
+        val fields = camera.fields()
+        val lens = fields.field(4)?.fields().orEmpty()
+        Lens(lens.double(2), lens.double(3), lens.double(8), fields.field(5)?.fields().orEmpty().double(4))
+    }
+    return tile.filter { it.number == 1 }.mapNotNull { pano ->
+        val fields = pano.fields()
+        val own = fields.filter { it.number == 9 }.flatMap {
+            // A list of small numbers may come packed, a byte to each.
+            if (it.wire == 0) listOf(it.value.toInt()) else (it.from until it.to).map { at -> it.data[at].toInt() }
+        }.mapNotNull(cameras::getOrNull)
+        val build = builds.getOrNull(fields.int(7))
+        val position = fields.field(10)?.fields()
+        if (own.size != 6 || build == null || position == null) return@mapNotNull null
+        // Where it is, in 64ths of 255ths of the tile, counted from its left and its foot.
+        val at = onEarth(x + position.int(1) / 64.0 / 255, y + (255 - position.int(2) / 64.0) / 255)
+        val heading = heading(at, position.int(4), position.int(5), position.int(6))
+        // The first camera looks back the way it travelled.
+        val back = heading + PI + own[0].yaw
+        Panorama(fields.field(1)?.value ?: 0L, build, at, fields.field(5)?.value ?: 0L,
+            own.mapIndexed { i, lens ->
+                Face(if (i < 4) heading + PI + lens.yaw else back, if (i < 4) lens.elevation else 0.0, lens.width)
+            })
+    }
 }
 
-private const val USUAL_ELEVATION = 0.2749
-
-/** WGS 84, for a point near the ground. */
-private fun location(x: Double, y: Double, z: Double): LatLon {
-    val squashed = 1 - 0.00669437999014
-    return LatLon(Math.toDegrees(atan2(z, hypot(x, y) * squashed)), Math.toDegrees(atan2(y, x)))
+private fun onEarth(x: Double, y: Double): LatLon {
+    val scale = (1 shl COVERAGE_ZOOM).toDouble()
+    return LatLon(Math.toDegrees(atan(sinh(PI * (1 - 2 * y / scale)))), x / scale * 360 - 180)
 }
 
-/** As much of FlatBuffers as is needed. A field that is not there reads as zero. */
-private class Table(private val data: ByteBuffer, private val start: Int) {
-    private fun field(index: Int): Int? {
-        val layout = start - data.getInt(start)
-        val entry = 4 + 2 * index
-        if (entry >= data.getShort(layout)) return null
-        val offset = data.getShort(layout + entry).toInt()
-        return if (offset == 0) null else start + offset
+private fun times(a: DoubleArray, b: DoubleArray) = doubleArrayOf(
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2])
+
+/**
+ * The way the camera travelled, in radians clockwise from north. It is told as three turns, each in 16383rds of a
+ * circle, against the axes through the middle of the Earth.
+ */
+internal fun heading(at: LatLon, yaw: Int, pitch: Int, roll: Int): Double {
+    fun turn(axis: Int, raw: Int) = DoubleArray(4).also {
+        it[axis] = sin(raw * PI / 16383)
+        it[3] = cos(raw * PI / 16383)
     }
-
-    private fun follow(at: Int) = at + data.getInt(at)
-
-    fun int(index: Int) = field(index)?.let { data.getInt(it) } ?: 0
-    fun long(index: Int) = field(index)?.let { data.getLong(it) } ?: 0L
-    fun float(index: Int) = field(index)?.let { data.getFloat(it) } ?: 0f
-    fun double(at: Int) = data.getDouble(at)
-    /** Where a struct that is held in the table itself starts. */
-    fun position(index: Int) = field(index)
-
-    fun table(index: Int) = field(index)?.let { Table(data, follow(it)) }
-
-    private fun <T> list(index: Int, size: Int, item: (Int) -> T): List<T> {
-        val vector = field(index)?.let(::follow) ?: return emptyList()
-        val count = data.getInt(vector)
-        require(count >= 0 && count <= (data.limit() - vector) / size) { "a list that doesn't fit" }
-        return List(count) { item(vector + 4 + it * size) }
-    }
-
-    fun tables(index: Int) = list(index, 4) { Table(data, follow(it)) }
-
-    fun vectors(index: Int) = list(index, 12) { at -> FloatArray(3) { data.getFloat(at + 4 * it) } }
-
-    companion object {
-        fun root(bytes: ByteArray): Table {
-            val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            return Table(data, data.getInt(0))
-        }
-    }
+    val q = times(times(times(turn(2, roll), turn(1, pitch)), turn(0, yaw)), doubleArrayOf(0.5, 0.5, -0.5, -0.5))
+    val (x, y, z, w) = doubleArrayOf(q[3], -q[2], -q[0], q[1])
+    // The third column of that turn, which is where it points.
+    val px = 2 * (x * z + y * w)
+    val py = 2 * (y * z - x * w)
+    val pz = 1 - 2 * (x * x + y * y)
+    val lat = Math.toRadians(at.lat)
+    val lon = Math.toRadians(at.lon)
+    // The same as seen from the spot.
+    val first = -sin(lon) * px + cos(lon) * py
+    val third = cos(lon) * sin(lat) * px + sin(lon) * sin(lat) * py - cos(lat) * pz
+    return (2 * PI - atan2(first, third)).mod(2 * PI)
 }

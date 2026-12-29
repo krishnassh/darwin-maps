@@ -5,7 +5,6 @@ import com.darwinmaps.app.apple.Directions
 import com.darwinmaps.app.apple.Dispatcher
 import com.darwinmaps.app.apple.Pb
 import com.darwinmaps.app.apple.readProto
-import com.darwinmaps.app.apple.MapKey
 import com.darwinmaps.app.apple.OpenRoutes
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -388,14 +387,6 @@ class AppleMapsTest {
         assertTrue("OpenStreetMap" in route.note)
         val request = OpenRoutes.request(LatLon(1.0, 2.0), LatLon(3.0, 4.0), "driving", true, false, "en-US")
         assertEquals(0, request.getJSONObject("costing_options").getJSONObject("auto").getInt("use_tolls"))
-    }
-
-    @Test
-    fun readsTheMapKey() {
-        val key = MapKey.parse("""{"accessKey":"1_x","expiresInSeconds":1800,"countryCode":"IN","tileSources":[
-            {"tileSource":"satellite","path":"/tile?style=7&v=10491"},{"tileSource":"standard","path":"/vtile?v=2612243&z={z}"}]}""", 5_000)
-        assertEquals(listOf("1_x", "2612243", "10491", "IN"), listOf(key.key, key.mapVersion, key.imageryVersion, key.country))
-        assertEquals(1_805_000, key.until)
     }
 
     @Test

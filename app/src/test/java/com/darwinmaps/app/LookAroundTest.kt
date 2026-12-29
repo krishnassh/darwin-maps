@@ -1,13 +1,13 @@
 package com.darwinmaps.app
 
-import com.darwinmaps.app.apple.MapKey
+import com.darwinmaps.app.apple.Pb
 import com.darwinmaps.app.lookaround.Face
 import com.darwinmaps.app.lookaround.Heic
 import com.darwinmaps.app.lookaround.Panorama
+import com.darwinmaps.app.lookaround.heading
+import com.darwinmaps.app.lookaround.parseCoverage
 import com.darwinmaps.app.lookaround.ahead
 import com.darwinmaps.app.lookaround.faceGrid
-import com.darwinmaps.app.lookaround.imageAddress
-import com.darwinmaps.app.lookaround.parsePanorama
 import com.darwinmaps.app.lookaround.rgb
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -19,109 +19,50 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
-/** Writes FlatBuffers from the front, each thing before what it points to. */
-private class Flat {
-    private val data = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN).apply { position(4) }
-
-    /** A table with its fields held in it; a null one is left out. Gives where each field is. */
-    fun table(vararg sizes: Int?): Pair<Int, List<Int>> {
-        val layout = data.position()
-        var offset = 4
-        val offsets = sizes.map { size -> if (size == null) 0 else offset.also { offset += size } }
-        data.putShort((4 + 2 * sizes.size).toShort()).putShort(offset.toShort())
-        offsets.forEach { data.putShort(it.toShort()) }
-        val start = data.position()
-        data.putInt(start - layout)
-        data.position(start + offset)
-        return start to offsets.map { start + it }
-    }
-
-    fun vector(count: Int, size: Int): Int = data.position().also {
-        data.putInt(count)
-        data.position(it + 4 + count * size)
-    }
-
-    fun point(at: Int, to: Int) { data.putInt(at, to - at) }
-    fun float(at: Int, value: Float) { data.putFloat(at, value) }
-    fun double(at: Int, value: Double) { data.putDouble(at, value) }
-    fun int(at: Int, value: Int) { data.putInt(at, value) }
-    fun long(at: Int, value: Long) { data.putLong(at, value) }
-
-    fun finish(root: Int): ByteArray {
-        data.putInt(0, root)
-        return data.array().copyOf(data.position())
-    }
-}
-
 class LookAroundTest {
-    /** A panorama on the equator at longitude 0, travelling north. */
-    private fun answer(): ByteArray {
-        val flat = Flat()
-        val (root, fields) = flat.table(null, null, 4)
-        val panoramas = flat.vector(1, 4)
-        flat.point(fields[2], panoramas)
-        val (pano, p) = flat.table(8, null, 44, 4, null, null, 8, null, null, null, 4)
-        flat.point(panoramas + 4, pano)
-        flat.long(p[0], -2L)
-        flat.double(p[2], 6_378_137.0)
-        flat.long(p[6], 1_600_189_967_435)
-        flat.int(p[10], -5)
-        val faces = flat.vector(6, 4)
-        flat.point(p[3], faces)
-        for (i in 0 until 6) {
-            val (face, f) = flat.table(null, 4, null, 4, 4)
-            flat.point(faces + 4 + 4 * i, face)
-            flat.float(f[1], Math.PI.toFloat())
-            flat.float(f[4], 2f)
-            // The flat shape around the face: 45 degrees to each side, level at the bottom.
-            val (mesh, m) = flat.table(null, 4)
-            flat.point(f[3], mesh)
-            val corners = flat.vector(2, 12)
-            flat.point(m[1], corners)
-            val top = (Math.sqrt(2.0) * Math.tan(0.6)).toFloat()
-            listOf(floatArrayOf(-1f, 0f, -1f), floatArrayOf(1f, top, -1f)).forEachIndexed { c, corner ->
-                corner.forEachIndexed { axis, value -> flat.float(corners + 4 + 12 * c + 4 * axis, value) }
+    /** A tile with one panorama in it, as a camera going north on the equator would give. */
+    private fun coverage(): ByteArray = Pb().apply {
+        message(1) {
+            int(1, -2L)
+            int(5, 1_600_189_967_435)
+            for (i in 0 until 6) int(9, i)
+            message(10) {
+                int(1, 0)
+                int(2, 255 * 64)
             }
         }
-        return flat.finish(root)
-    }
+        message(4) { int(3, 4_294_967_291) }
+        for (i in 0 until 6) message(5) {
+            message(4) {
+                double(2, 2.0)
+                double(8, if (i < 4) 0.3 else 0.0)
+            }
+            message(5) { double(4, i % 4 * Math.PI / 2) }
+        }
+    }.done()
 
     @Test
-    fun readsTheNearestPanorama() {
-        val panorama = parsePanorama(answer())!!
+    fun readsWhatATileCovers() {
+        // The tile whose top left corner is where the equator meets longitude 0.
+        val panorama = parseCoverage(coverage(), 1 shl 16, 1 shl 16).single()
         assertEquals(-2L, panorama.id)
         assertEquals(4_294_967_291, panorama.build)
         assertEquals(0.0, panorama.location.lat, 1e-9)
         assertEquals(0.0, panorama.location.lon, 1e-9)
         assertEquals(1_600_189_967_435, panorama.taken)
         assertEquals(6, panorama.faces.size)
-        assertEquals(-Math.PI, panorama.faces[0].azimuth, 1e-6)
-        assertEquals(0.0, panorama.heading, 1e-6)
+        assertEquals(Math.PI / 2, panorama.faces[1].azimuth - panorama.faces[0].azimuth, 1e-9)
         assertEquals(2.0, panorama.faces[0].width, 1e-9)
-        assertEquals(0.3, panorama.faces[0].elevation, 1e-6)
+        assertEquals(0.3, panorama.faces[0].elevation, 1e-9)
         assertEquals(0.0, panorama.faces[5].elevation, 0.0)
         assertEquals("1844/6744/0737/0955/1614/4294967291/t/3/2", panorama.path(3, 2))
+        assertEquals(emptyList<Panorama>(), parseCoverage(ByteArray(0), 0, 0))
     }
 
     @Test
-    fun saysWhenThereIsNoCoverage() {
-        val flat = Flat()
-        assertNull(parsePanorama(flat.finish(flat.table(null, null, null).first)))
-    }
-
-    @Test
-    fun takesOnlyApplesPictureAddress() {
-        val manifest = "\u0001https://gspe72.apple-mapkit.com/mnn_us\u0000".toByteArray()
-        assertEquals("https://gspe72.apple-mapkit.com/mnn_us", imageAddress(manifest))
-        assertNull(imageAddress("https://example.com/mnn_us".toByteArray()))
-    }
-
-    @Test
-    fun keepsWhatLookAroundNeedsOfTheKey() {
-        val key = MapKey.parse("""{"accessKey":"k","mmanPath":"/ma/v1/mman","authInfo":{"access_token":"t"},
-            "tileSources":[{"tileSource":"standard","path":"/t?v=1"},{"tileSource":"satellite","path":"/t?v=2"}]}""", 0)
-        assertEquals("t", key.token)
-        assertEquals("/ma/v1/mman", key.manifest)
+    fun knowsTheWayTheCameraWent() {
+        // As read off a car in New York that went on to the south-south-west.
+        assertEquals(194.2, Math.toDegrees(heading(LatLon(40.758, -73.9855), 3868, 14244, 8820)), 0.2)
     }
 
     private fun box(name: String, vararg contents: ByteArray): ByteArray {

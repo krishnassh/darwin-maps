@@ -38,6 +38,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val BASE = "https://maps.apple.com"
+private const val USER_AGENT = "DarwinMaps/1.0 (Android)"
 
 /** What the category buttons search for. */
 private val CATEGORIES = mapOf("gas" to "gas stations", "groceries" to "grocery stores")
