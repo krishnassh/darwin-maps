@@ -415,8 +415,13 @@ class AppleMaps(
             val rating = footer.at("ratingData")?.optJSONArray("rating").objects()
                 .firstOrNull { it.text("ratingType") != "PRICE_RANGE" }
             val note = footer.at("categoryData").name("categoryName").ifEmpty {
-                if (rating == null) "" else "★ %.1f (%,d)".format(java.util.Locale.US,
-                    rating.optDouble("score"), rating.optInt("numRatingsUsedForScore"))
+                if (rating == null) "" else {
+                    val count = rating.optInt("numRatingsUsedForScore")
+                    val score = rating.optDouble("score")
+                    // Apple's own count is of how many in a hundred liked it.
+                    if (rating.optDouble("maxScore") == 100.0) "%d%% (%,d)".format(java.util.Locale.US, score.roundToInt(), count)
+                    else "★ %.1f (%,d)".format(java.util.Locale.US, score, count)
+                }
             }
             // At a lesser rank the icon service draws only a dot.
             val icon = entry.at("poiIcon")?.let(::iconName).orEmpty().replace(RANKED, "$RANK:2")
