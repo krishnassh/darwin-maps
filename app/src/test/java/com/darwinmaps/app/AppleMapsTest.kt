@@ -3,9 +3,12 @@ package com.darwinmaps.app
 import com.darwinmaps.app.apple.discIn
 import com.darwinmaps.app.apple.flatIcon
 import com.darwinmaps.app.apple.AppleMaps
+import com.darwinmaps.app.apple.Directions
+import com.darwinmaps.app.apple.Dispatcher
+import com.darwinmaps.app.apple.Pb
+import com.darwinmaps.app.apple.readProto
 import com.darwinmaps.app.apple.MapKey
 import com.darwinmaps.app.apple.OpenRoutes
-import java.util.TimeZone
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -51,8 +54,8 @@ class AppleMapsTest {
         ), AppleMaps.places(answer, 10))
     }
 
-    // Cut down from the page about Tampa.
-    private val page = """<html><script id="shell-props" type="application/json">{"initialState":{"placeCache":{"11":{"component":[
+    // Cut down from what is said about Tampa.
+    private val tampa = JSONObject("""{"component":[
 {"value":[{"entity":{"name":[{"stringValue":"Tampa"}]}}]},
 {"value":[{"addressObject":{"locationAddress":"Hillsborough County\nFlorida\nUnited States"}}]},
 {"value":[{"placeInfo":{"center":{"lat":27.947896,"lng":-82.457335}}}]},
@@ -64,11 +67,11 @@ class AppleMapsTest {
 {"value":[{"categorizedPhotos":{"categoryName":[{"stringValue":"Sights"}],"photo":[{"photo":{"photoVersion":[{"url":"https://example/600.jpg"}]},"attribution":{"displayName":"Getty Images"}}]}}]},
 {"value":[{"placeCollection":{"displayTitle":[{"stringValue":"Tampa Essentials"}],"collectionId":{"shardedId":{"muid":"15","resultProviderId":9902}},"publisher":{"name":"Local Lists"},"photo":[{"photo":{"photoVersion":[{"url":"https://example/{w}x{h}{c}.{f}","urlType":"URL_TYPE_AMP_TEMPLATE"}]}}]}}]},
 {"value":[{"placeCollection":"odd"}]}
-]}}}}</script></html>"""
+]}""")
 
     @Test
-    fun readsThePageAboutAPlace() {
-        val place = AppleMaps.placePage(page, "11", imperial = true)!!
+    fun readsAllAboutAPlace() {
+        val place = AppleMaps.details(tampa, "11", imperial = true)!!
         assertEquals("City · Florida, US", place.category)
         assertEquals(listOf("399,700", "48 ft"), place.facts.map { it.value })
         assertEquals(Rating("", 12, "4.0 / 5"), place.ratings.single())
@@ -78,17 +81,15 @@ class AppleMapsTest {
         assertEquals(PlacePhoto("Sights", "https://example/600.jpg", "Getty Images"), place.photos.single())
         assertEquals(Guide("Tampa Essentials", "Local Lists", "https://example/600x400bb.jpg",
             "https://maps.apple.com/guides?curated=15&_provider=9902"), place.guides.single())
-        assertNull(AppleMaps.placePage(page, "12", imperial = true))
-        assertThrows(MapsException::class.java) { AppleMaps.placePage("<html></html>", "11", true) }
+        assertNull(AppleMaps.details(JSONObject(), "12", imperial = true))
     }
 
-    private fun pageWith(components: String) = """<script id="shell-props" type="application/json">
-        {"initialState":{"placeCache":{"7":{"component":[{"value":[{"entity":{"name":[{"stringValue":"Office"}]}}]},
-        $components]}}}}</script>"""
+    private fun officeWith(components: String) = JSONObject(
+        """{"component":[{"value":[{"entity":{"name":[{"stringValue":"Office"}]}}]}, $components]}""")
 
     @Test
     fun namesEachRating() {
-        val place = AppleMaps.placePage(pageWith("""{"value":[
+        val place = AppleMaps.details(officeWith("""{"value":[
             {"rating":{"ratingType":"APPLE_RATING","score":67,"maxScore":100,"numRatingsUsedForScore":3}},
             {"rating":{"ratingType":"APPLE_RATING","score":33,"maxScore":100,"numRatingsUsedForScore":3,
               "appleRatingCategory":[{"locale":"en","stringValue":"Customer Service"}]}}]},
@@ -102,7 +103,7 @@ class AppleMapsTest {
 
     @Test
     fun readsWhatElseIsOnThePage() {
-        val place = AppleMaps.placePage(pageWith("""
+        val place = AppleMaps.details(officeWith("""
           {"value":[{"templatePlace":{"templateData":[
             {"mapsId":{"shardedId":{"muid":"8"}},"title":[{"stringValue":"Axis Bank"}],
               "footer":{"categoryData":{"categoryName":[{"stringValue":"Bank"}]}}},
@@ -124,7 +125,7 @@ class AppleMapsTest {
     }
 
     // Open from 9 to 9, Monday to Saturday, in India.
-    private fun officeHours() = AppleMaps.placePage(pageWith("""
+    private fun officeHours() = AppleMaps.details(officeWith("""
         {"value":[{"businessHours":{"hoursType":"NORMAL","calendar":[
           {"daysIndex":[1,2,3,4,5,6],"timeRanges":[{"from":32400,"to":75600}]},
           {"daysIndex":[0],"timeRanges":[]}]}}]},
@@ -163,15 +164,15 @@ class AppleMapsTest {
 
     @Test
     fun readsTheAddressOfAPoint() {
-        val one = """<script id="shell-props" type="application/json">{"initialState":{"placeCache":{"pr.-5":{"component":[
+        val one = """{"component":[
             {"value":[{"entity":{"name":[{"stringValue":"Mahatma Gandhi Road"}]}}]},
             {"value":[{"addressObject":{"shortAddress":"Mahatma Gandhi Road, Agra","formattedAddressLines":["Mahatma Gandhi Road","Agra, 282010"]}}]}
-            ]}}}}</script>"""
-        val found = AppleMaps.addressPage(one, LatLon(27.1767, 78.0081))!!
+            ]}"""
+        val found = AppleMaps.addressOf(JSONObject(one), LatLon(27.1767, 78.0081))!!
         assertEquals("Mahatma Gandhi Road, Agra", found.category)
         assertEquals(listOf("Mahatma Gandhi Road", "Agra, 282010"), found.location)
         assertEquals("27.17670° N, 78.00810° E", found.coordinates)
-        assertNull(AppleMaps.addressPage(one.replace("addressObject", "other"), LatLon(0.0, 0.0)))
+        assertNull(AppleMaps.addressOf(JSONObject(one.replace("addressObject", "other")), LatLon(0.0, 0.0)))
     }
 
     @Test
@@ -237,15 +238,132 @@ class AppleMapsTest {
 
     @Test
     fun asksForDirections() {
-        val zone = TimeZone.getTimeZone("GMT+5:30")
-        val request = AppleMaps.routeRequest(
-            LatLon(10.0, 20.0), LatLon(30.0, 40.0), "walking", false, false, "IN", 1_797_411_600_000, zone)
-        val time = request.getJSONObject("clientTimeInfo")
-        assertEquals("walking", request.getString("dirflg"))
-        assertEquals(5.5, time.getDouble("clientTimezoneOffset"), 0.0)
-        // Wednesday 16 December 2026, half past two.
-        assertEquals(14, time.getInt("clientHourOfDay"))
-        assertEquals(3, time.getInt("clientDayOfWeek"))
+        fun options(mode: String) = readProto(
+            Directions.request(LatLon(10.0, 20.0), LatLon(30.0, 40.0), mode, true, false, "en-US", "IN"))
+            .first { it.number == 1 }.fields()
+        // The way of travel, and what to keep off, which only matters in a car.
+        assertEquals(0L, options("driving").first { it.number == 1 }.value)
+        assertEquals(listOf(1L, 0L), options("driving").first { it.number == 17 }.fields().single().fields().map { it.value })
+        assertEquals(2L, options("walking").first { it.number == 1 }.value)
+        assertTrue(options("walking").none { it.number == 17 })
+    }
+
+    @Test
+    fun readsTheAnswerAboutDirections() {
+        // One run of two differences, eight bits each: (1, 2), then up and across.
+        val bits = "000000000000000010" + "01000" + bits(1_000_000, 30) + bits(2_000_000, 30) +
+            "00000001" + "11111111" + "00000010" + "00000010"
+        val line = ByteArray((bits.length + 7) / 8) { i ->
+            bits.drop(i * 8).take(8).padEnd(8, '0').toInt(2).toByte()
+        }
+        assertEquals(listOf(LatLon(1.0, 2.0), LatLon(1.000001, 1.999999), LatLon(1.000003, 2.000001)),
+            Directions.points(line))
+        val answer = Directions.answer(Pb().apply {
+            int(1, 0)
+            message(33) {
+                message(2) {
+                    message(2) {
+                        int(2, 1)
+                        int(7, 1)
+                        message(33) {
+                            message(7) {
+                                message(2) {
+                                    string(3, "Turn onto {road}")
+                                    message(4) {
+                                        string(1, "{road}")
+                                        string(6, "King St")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    bytes(20, line)
+                }
+                int(7, 500)
+                message(8) { int(1, 90) }
+            }
+        }.done())
+        val route = AppleMaps.routes(answer, "driving").single()
+        assertEquals(500.0, route.meters, 0.0)
+        assertEquals(90, route.seconds)
+        assertEquals(listOf(Step(route.points[1].offset, "Turn onto King St", "LEFT_TURN")), route.steps)
+        // No way there is no failure.
+        assertTrue(AppleMaps.routes(Directions.answer(Pb().apply { int(1, 20) }.done()), "driving").isEmpty())
+        assertThrows(MapsException::class.java) { Directions.answer(Pb().apply { int(1, 1) }.done()) }
+    }
+
+    private fun bits(value: Int, width: Int) = Integer.toBinaryString(value).padStart(width, '0')
+
+    @Test
+    fun readsPlacesFromThePhoneServer() {
+        val place = Dispatcher.places(readProto(Pb().apply {
+            message(4) {
+                int(1, -1L)
+                message(4) {
+                    int(1, 1)
+                    message(8) {
+                        message(1) {
+                            message(10) { string(3, "Cafe") }
+                            message(25) {
+                                message(1) {
+                                    int(1, 6)
+                                    int(2, 226)
+                                }
+                            }
+                        }
+                    }
+                }
+                message(4) {
+                    int(1, 2)
+                    message(8) {
+                        message(2) {
+                            message(1) {
+                                double(1, 3.0)
+                                double(2, 4.0)
+                            }
+                        }
+                    }
+                }
+                message(4) {
+                    int(1, 5)
+                    message(8) {
+                        message(5) {
+                            message(1) {
+                                message(3) {
+                                    string(11, "1 King St")
+                                    string(11, "Pune")
+                                    string(11, "India")
+                                }
+                            }
+                        }
+                    }
+                }
+                message(4) {
+                    int(1, 64)
+                    message(8) {
+                        message(64) {
+                            message(1) {
+                                int(1, 1)
+                                int(1, 0)
+                                message(2) {
+                                    int(1, 3600)
+                                    int(2, 7200)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }.done())).single()
+        val found = AppleMaps.places(JSONObject().put("mapsResult",
+            org.json.JSONArray().put(JSONObject().put("place", place))), 5).single()
+        assertEquals("18446744073709551615", found.id)
+        assertEquals("Cafe", found.name)
+        assertEquals("1 King St, Pune", found.address)
+        assertEquals(LatLon(3.0, 4.0), found.location)
+        assertEquals("6:226,82:1,89:2", found.icon)
+        val details = AppleMaps.details(place, found.id, false)!!
+        assertEquals(List(7) { listOf(Span(3600, 7200)) }, details.hours!!.usual.days)
     }
 
     @Test
