@@ -17,7 +17,6 @@ import com.darwinmaps.app.map.Kind
 import com.darwinmaps.app.map.Offline
 import com.darwinmaps.app.map.TileKey
 import com.darwinmaps.app.map.TileNames
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,9 +37,9 @@ object OfflineLibrary {
         // Tiles for the screen must not wait behind those to be kept, nor share a connection with them.
         val apple = AppleTiles(network.newBuilder().connectionPool(ConnectionPool()).callTimeout(60, TimeUnit.SECONDS)
             .dispatcher(Dispatcher().apply { maxRequestsPerHost = Throttle.MOST }).build(),
-            Locale.getDefault().toLanguageTag())
+            app.filesDir.resolve("apple"), TileNames::style)
         val source = object : OfflineSource {
-            override suspend fun tile(key: TileKey) = apple.vector(key.kind.path, key.dark, key.z, key.x, key.y)
+            override suspend fun tile(key: TileKey) = apple.vector(key.kind.path, key.z, key.x, key.y)
             override suspend fun picture(name: String, dark: Boolean) = apple.picture(name, dark)
             override fun pictures(kind: Kind, tile: ByteArray) = TileNames.pictures(kind.ordinal, tile)?.toList().orEmpty()
         }

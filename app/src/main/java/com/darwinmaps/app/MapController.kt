@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.darwinmaps.app.apple.AppleTiles
+import com.darwinmaps.app.map.TileNames
 import com.darwinmaps.app.apple.network
 import com.darwinmaps.app.map.Camera
 import com.darwinmaps.app.map.Flight
@@ -51,7 +52,7 @@ class MapController(private val context: Context) {
     private val density = context.resources.displayMetrics.density
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val language = Locale.getDefault().toLanguageTag()
-    val view = MapSurface(context, AppleTiles(network, language), scope, language, ::image,
+    val view = MapSurface(context, AppleTiles(network, context.filesDir.resolve("apple"), TileNames::style), scope, language, ::image,
         OfflineLibrary.of(context).offline)
     /** Camera moves asked for before the size of the map was known. */
     private var pending: (() -> Unit)? = null

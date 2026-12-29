@@ -155,6 +155,9 @@ object TileNames {
         System.loadLibrary("darwinmap")
     }
 
+    /** Takes Apple's stylesheet, by which every tile is read. Returns whether it made sense. */
+    external fun style(data: ByteArray): Boolean
+
     /** The names of Apple's pictures in a tile of the kind with that number, or null if it can't be read. */
     external fun pictures(kind: Int, data: ByteArray): Array<String>?
 }

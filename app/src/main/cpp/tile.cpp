@@ -1,95 +1,37 @@
+// Turns one of the iPhone's tiles (VMP4) and Apple's stylesheet into what the map draws.
+// The reading of both formats is in apple/; see there for where it is from.
 #include "tile.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <tuple>
-#include <unordered_map>
+#include <map>
+#include <mutex>
+#include <set>
+#include "apple/bldg142.hpp"
+#include "apple/style.hpp"
+#include "apple/vmp4.hpp"
 
 namespace {
 
-/** The bytes of a tile. Reading outside them gives 0 and marks the tile as damaged. */
-struct Bytes {
-    const uint8_t* data;
-    size_t size;
-    mutable bool bad = false;
+namespace apple = iosmaps::core;
+namespace style = iosmaps::core::style;
 
-    template <class T> T get(int64_t at) const {
-        T v{};
-        if (at < 0 || at + int64_t(sizeof(T)) > int64_t(size))
-            bad = true;
-        else
-            memcpy(&v, data + at, sizeof(T));
-        return v;
-    }
+std::mutex sheetLock;
+std::shared_ptr<const style::Sheet> sheet;
+
+// Settings of a style, by their numbers in Apple's stylesheet.
+constexpr uint32_t VISIBLE = 91, FILL = 92, CASING = 93, WIDTH = 94, CASING_WIDTH = 97, ORDER = 104, HALO = 109,
+                   UPPERCASE = 111, DOT = 113, FONT = 114, TEXT = 115, TEXT_HALO = 116, SPACING = 119, TEXT_SHOWN = 123,
+                   PRIORITY = 158, DASH = 300;
+// Attributes of a feature.
+constexpr uint32_t ROAD_CLASS = 1, CATEGORY = 6, MIN_ZOOM = 85;
+
+/** A point in the tile's units, y down. */
+struct P {
+    float x, y;
 };
-
-/** One table of a FlatBuffers buffer. */
-struct Table {
-    const Bytes* b = nullptr;
-    int64_t pos = 0;
-
-    explicit operator bool() const { return b != nullptr; }
-
-    /** The position of field [i], or 0 if it is absent. */
-    int64_t field(int i) const {
-        const int64_t v = pos - b->get<int32_t>(pos);
-        const int slot = 4 + 2 * i;
-        if (slot >= b->get<uint16_t>(v))
-            return 0;
-        const int offset = b->get<uint16_t>(v + slot);
-        return offset ? pos + offset : 0;
-    }
-
-    template <class T> T get(int i, T none = T{}) const {
-        const auto at = field(i);
-        return at ? b->get<T>(at) : none;
-    }
-
-    int64_t follow(int64_t at) const { return at + b->get<int32_t>(at); }
-
-    Table table(int i) const {
-        const auto at = field(i);
-        return at ? Table{b, follow(at)} : Table{};
-    }
-
-    int64_t start(int i) const {
-        const auto at = field(i);
-        return at ? follow(at) + 4 : 0;
-    }
-
-    /** How many a list has. No element is smaller than a byte, so a count past the end is damage. */
-    uint32_t count(int i, int each = 1) const {
-        const auto at = field(i);
-        if (!at)
-            return 0;
-        const auto n = b->get<uint32_t>(follow(at));
-        if (uint64_t(n) * each > b->size) {
-            b->bad = true;
-            return 0;
-        }
-        return n;
-    }
-
-    std::vector<Table> tables(int i) const {
-        const auto n = count(i, 4);
-        const auto first = start(i);
-        std::vector<Table> out(n);
-        for (uint32_t k = 0; k < n; k++)
-            out[k] = {b, follow(first + 4 * int64_t(k))};
-        return out;
-    }
-
-    std::string text(int i) const {
-        const auto n = count(i);
-        const auto first = start(i);
-        if (!n || first < 0 || first + int64_t(n) > int64_t(b->size))
-            return {};
-        return {reinterpret_cast<const char*>(b->data + first), n};
-    }
-
-    Color color(int i) const { return count(i) < 4 ? 0 : b->get<Color>(start(i)); }
-};
+using Ring = std::vector<P>;
 
 std::u16string utf16(const std::string& s) {
     std::u16string out;
@@ -114,534 +56,680 @@ std::u16string utf16(const std::string& s) {
     return a == std::u16string::npos ? std::u16string() : out.substr(a, z - a + 1);
 }
 
-// What Apple's own renderer changes at night, where the tiles give other colours.
-Color night(Color c) {
-    for (uint32_t road : {0x3d4d63, 0x515b6f, 0x526074, 0x586a7f, 0x616f84, 0x63758d})
-        if (c == rgba(road))
-            return rgba(0x2e343f);
-    return c;
+/** Capitals, for the scripts that the stylesheet asks them of. */
+void capitals(std::u16string& s) {
+    for (char16_t& c : s)
+        if ((c >= u'a' && c <= u'z') || (c >= 0xe0 && c <= 0xfe && c != 0xf7) || (c >= 0x3b1 && c <= 0x3c9 && c != 0x3c2) ||
+            (c >= 0x430 && c <= 0x44f))
+            c = char16_t(c - 32);
 }
 
-Color nightArea(Color c) {
-    return c == rgba(0x46466f) || c == rgba(0x494975) ? rgba(0x60607d) : c;
+/** What Apple's app adds to a feature's own attributes before looking up its style. */
+style::Attrs asked(const apple::AttrList& attrs, bool night) {
+    std::map<uint32_t, uint32_t> all(attrs.begin(), attrs.end());
+    all[65536] = 0;
+    all[65537] = night;
+    all[65605] = 2;
+    all[65617] = 0;
+    return {all.begin(), all.end()};
 }
 
-/** The colours of each kind of place: the tiles' for its name, and the flat ones of Apple's own app. */
-struct Flat {
-    uint32_t from, disc, name;
-};
+Color colour(const style::Sheet::Values& v, uint32_t id) {
+    uint32_t argb = 0;
+    return v.colour(id, argb) ? rgba(argb & 0xffffff, argb >> 24) : 0;
+}
 
-constexpr Flat FLAT[] = {
-    // By day: food, shops, hotels, parks, parking, sport, worship, health, fun, learning, charging and the rest.
-    {0xae470e, 0xff9b3b, 0xed6500},
-    {0x8f6901, 0xffba00, 0xe38100},
-    {0x6648b6, 0xb889ff, 0x9553ff},
-    {0x1f823d, 0x47bf38, 0x1ca00d},
-    {0x2a65c5, 0x3b92f0, 0x2a87e7},
-    {0x0583a7, 0x00c8f6, 0x00a4e5},
-    {0x4b65b9, 0x7b87fe, 0x5d6cff},
-    {0xa4212b, 0xff6a6c, 0xf1494d},
-    {0xb83883, 0xff7fb9, 0xff559e},
-    {0x7d594a, 0xb57040, 0xa35f31},
-    {0x048263, 0x2ac59c, 0x0a9a74},
-    {0x5a5e70, 0xa6a5a3, 0x85858a},
-    {0x6c6e78, 0xa6a5a3, 0x85858a},
-    // By night, in the same order.
-    {0xfaae6d, 0xf6883d, 0xf88631},
-    {0xf6df73, 0xefa116, 0xf3a92e},
-    {0xc290f6, 0xa992fe, 0xaf9bff},
-    {0x7de08c, 0x3bb183, 0x40b280},
-    {0x6fb3ff, 0x65a1fd, 0x65a1fd},
-    {0x88c8d6, 0x35abe0, 0x4faddb},
-    {0xb3c0ff, 0x8b9bf2, 0x8c9ff3},
-    {0xff8e92, 0xf3757b, 0xf37a81},
-    {0xf88ed5, 0xe180c5, 0xe087c7},
-    {0xaa8a76, 0xba8b72, 0xbb8b71},
-    {0x8fd9c3, 0x3bb1a0, 0x46b8a8},
-    {0xb5bcc2, 0x9ba7b5, 0x9ba7b5},
-    {0xb5bcc1, 0x9ba7b5, 0x9ba7b5},
-};
+float number(const style::Sheet::Values& v, uint32_t id, float none = 0) {
+    float n = none;
+    return v.number(id, n) && std::isfinite(n) ? n : none;
+}
+
+const std::vector<uint8_t>* bytes(const style::Sheet::Values& v, uint32_t id) {
+    for (const auto& [at, value] : v.raw)
+        if (at == id)
+            return &value;
+    return nullptr;
+}
+
+std::string word(const style::Sheet::Values& v, uint32_t id) {
+    const auto* b = bytes(v, id);
+    return b ? std::string(b->begin(), std::find(b->begin(), b->end(), 0)) : std::string();
+}
+
+bool shown(const style::Sheet::Values& v, uint32_t id = VISIBLE) {
+    return !v.has(id) || v.integer(id);
+}
+
+/** A size of writing is a small floating point number of its own. */
+float textSize(const style::Sheet::Values& v) {
+    const auto* b = bytes(v, style::kTextSize);
+    if (!b || b->size() < 5)
+        return 10.5f;
+    const int exponent = 128 + 2 * ((*b)[4] >> 7) + (((*b)[2] >> 6) & 1);
+    const float size = std::ldexp(1 + float((*b)[2] & 63) / 64, exponent - 127);
+    return std::clamp(size, 6.f, 40.f);
+}
+
+/** Cuts a ring at the edges of the tile. */
+Ring clip(Ring in) {
+    for (int side = 0; side < 4 && in.size() >= 3; side++) {
+        auto depth = [&](P p) {
+            return side == 0 ? p.x : side == 1 ? p.y : side == 2 ? EXTENT - p.x : EXTENT - p.y;
+        };
+        Ring kept;
+        kept.reserve(in.size() + 4);
+        for (size_t a = 0; a < in.size(); a++) {
+            const P p = in[a], q = in[(a + 1) % in.size()];
+            const float d = depth(p), e = depth(q);
+            if (d >= 0)
+                kept.push_back(p);
+            if ((d < 0) != (e < 0)) {
+                const float s = d / (d - e);
+                kept.push_back({p.x + (q.x - p.x) * s, p.y + (q.y - p.y) * s});
+            }
+        }
+        in = std::move(kept);
+    }
+    return in;
+}
+
+/**
+ * Triangles that fill the rings by the nonzero rule, as a stack of trapezoids. One goes on for as long as the same
+ * two sides bound it.
+ */
+void fill(const std::vector<Ring>& rings, uint16_t style, Shapes& out) {
+    struct Side {
+        float top, bottom, x, slope;
+        int turn;
+        float at(float y) const { return x + slope * (y - top); }
+    };
+    std::vector<Side> sides;
+    std::vector<float> rows;
+    for (const Ring& ring : rings)
+        for (size_t i = 0; i < ring.size(); i++) {
+            P p = ring[i], q = ring[(i + 1) % ring.size()];
+            p.y = std::round(p.y);
+            q.y = std::round(q.y);
+            if (p.y == q.y)
+                continue;
+            const int turn = p.y < q.y ? 1 : -1;
+            if (turn < 0)
+                std::swap(p, q);
+            sides.push_back({p.y, q.y, p.x, (q.x - p.x) / (q.y - p.y), turn});
+            rows.push_back(p.y);
+            rows.push_back(q.y);
+        }
+    // Whatever could take this long is not a tile of a map.
+    if (sides.empty() || sides.size() > 60'000)
+        return;
+    std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    std::sort(sides.begin(), sides.end(), [](const Side& a, const Side& b) { return a.top < b.top; });
+
+    struct Span {
+        uint32_t left, right;
+        float from;
+    };
+    std::vector<Span> open, now;
+    std::vector<std::pair<float, uint32_t>> active;
+    auto close = [&](const Span& s, float to) {
+        const Side &l = sides[s.left], &r = sides[s.right];
+        const uint32_t start = uint32_t(out.corners.size());
+        for (const P p : {P{l.at(s.from), s.from}, P{r.at(s.from), s.from}, P{r.at(to), to}, P{l.at(to), to}})
+            out.corners.push_back({int16_t(std::lround(std::clamp(p.x, -32000.f, 32000.f))), int16_t(p.y), style, 0});
+        for (const uint32_t c : {0, 1, 2, 0, 2, 3})
+            out.indices.push_back(start + c);
+    };
+    size_t next = 0;
+    for (size_t row = 0; row < rows.size(); row++) {
+        const float y = rows[row], middle = row + 1 < rows.size() ? (y + rows[row + 1]) / 2 : y;
+        std::erase_if(active, [&](auto& a) { return sides[a.second].bottom <= y; });
+        while (next < sides.size() && sides[next].top <= y)
+            active.push_back({0, uint32_t(next++)});
+        for (auto& [x, side] : active)
+            x = sides[side].at(middle);
+        std::sort(active.begin(), active.end());
+        now.clear();
+        int winding = 0;
+        uint32_t left = 0;
+        for (const auto& [x, side] : active) {
+            if (winding == 0)
+                left = side;
+            winding += sides[side].turn;
+            if (winding == 0)
+                now.push_back({left, side, y});
+        }
+        for (const Span& was : open) {
+            const auto same = std::find_if(now.begin(), now.end(),
+                                           [&](const Span& s) { return s.left == was.left && s.right == was.right; });
+            if (same != now.end())
+                same->from = was.from;
+            else
+                close(was, y);
+        }
+        open = now;
+    }
+}
+
+float area(const Ring& ring) {
+    float sum = 0;
+    for (size_t i = 0; i < ring.size(); i++) {
+        const P p = ring[i], q = ring[(i + 1) % ring.size()];
+        sum += p.x * q.y - q.x * p.y;
+    }
+    return sum;
+}
 
 struct Reader {
-    Bytes b;
+    const style::Sheet& sheet;
     Key key;
     Shapes& out;
     Tile& tile;
-    std::unordered_map<int64_t, Table> styles;
-    std::unordered_map<int64_t, std::vector<float>> dashes;
-    std::unordered_map<int64_t, std::string> attributes;
-    std::vector<Table> indices, points;
+    /** Styles that look the same are one. */
+    std::map<std::string, uint32_t> areaKnown, lineKnown;
 
-    /** Calls [use] with each zoom a feature is styled for, and its style. */
-    template <class F> void each(const Table& of, int field, F use) {
-        for (const auto& ref : of.tables(field)) {
-            const auto found = styles.find(ref.get<int64_t>(1));
-            if (found != styles.end())
-                use(int(ref.get<uint8_t>(0)), found->second);
-        }
-    }
+    /** The zooms at which a tile of this one can be on the screen. */
+    int lowest() const { return std::max(0, key.z - 1); }
 
-    // A packed point: a flag in the top bit, a bias, and y up.
-    static int px(uint32_t raw) { return int(raw & 0x7fff) - 8191; }
+    int highest() const { return key.z >= 12 ? 21 : key.z + 4; }
 
-    static int py(uint32_t raw) { return EXTENT - (int(raw >> 16 & 0x7fff) - 8191); }
-
-    /** Styles are shared by many features, and kept once. */
-    std::unordered_map<std::string, uint32_t> known;
-
-    template <class F> uint32_t share(std::vector<Style>& list, const Table& of, int field, F read) {
+    static uint32_t share(std::vector<Style>& list, std::map<std::string, uint32_t>& known, Style&& made) {
         std::string name;
-        for (const auto& ref : of.tables(field)) {
-            const int64_t id = ref.get<int64_t>(1);
-            name += char(ref.get<uint8_t>(0));
-            name.append(reinterpret_cast<const char*>(&id), 8);
+        auto add = [&](const void* at, size_t n) {
+            name.append(static_cast<const char*>(at), n);
+        };
+        for (const Look& l : made.looks) {
+            const uint32_t all[] = {uint32_t(l.zoom), uint32_t(l.shown), l.fill, l.casing, uint32_t(l.layer),
+                                    uint32_t(l.order), l.road, uint32_t(l.dash.size())};
+            add(all, sizeof all);
+            add(&l.width, sizeof l.width);
+            add(&l.casingWidth, sizeof l.casingWidth);
+            add(l.dash.data(), l.dash.size() * sizeof(float));
         }
         const auto [at, fresh] = known.try_emplace(name, uint32_t(list.size()));
-        if (fresh) {
-            Style style;
-            each(of, field, [&](int zoom, const Table& t) {
-                Look l;
-                l.zoom = zoom;
-                read(l, t);
-                style.looks.push_back(l);
-            });
-            std::sort(style.looks.begin(), style.looks.end(), [](auto& a, auto& b) { return a.zoom < b.zoom; });
-            list.push_back(std::move(style));
-        }
+        if (fresh)
+            list.push_back(std::move(made));
         return at->second;
     }
 
-    void area(const Table& t) {
-        const uint32_t style = share(tile.areaStyles, t, 6, [&](Look& l, const Table& s) {
-            l.shown = s.get<uint8_t>(1) != 0;
-            l.fill = key.kind == BUILDING ? s.color(8) : key.dark ? nightArea(s.color(5)) : s.color(5);
-        });
-        // A building's edge, and its walls under it as the casing of the same line.
-        if (key.kind == BUILDING && style == tile.lineStyles.size()) {
-            auto& edge = tile.lineStyles.emplace_back().looks;
-            each(t, 6, [&](int zoom, const Table& s) {
-                Look l;
-                l.zoom = zoom;
-                l.shown = s.get<uint8_t>(1) != 0;
-                l.fill = s.color(4);
-                l.width = zoom < 15 ? .35f : zoom < 17 ? .6f : .8f;
-                // Not see-through, as the pieces of a line lie over each other.
-                l.casing = key.dark ? rgba(0x4a5070) : s.color(9) | 0xff000000;
-                l.casingWidth = wallWidth(float(zoom));
-                edge.push_back(l);
-            });
-            std::sort(edge.begin(), edge.end(), [](auto& a, auto& b) { return a.zoom < b.zoom; });
-        }
-        const auto& looks = tile.areaStyles[style].looks;
-        if (style > 0xffff || std::none_of(looks.begin(), looks.end(), [](auto& l) { return l.shown && l.fill >> 24; }))
-            return;
-        const size_t p = t.get<uint8_t>(0), q = t.get<uint8_t>(1);
-        if (p >= points.size() || q >= indices.size()) {
-            b.bad = true;
-            return;
-        }
-        const int64_t from = points[p].start(0), list = indices[q].start(0);
-        const int64_t base = t.get<int32_t>(2), first = t.get<int32_t>(4), count = t.get<int32_t>(5) / 3 * 3;
-        if (count <= 0)
-            return;
-        if (first < 0 || list + 2 * (first + count) > int64_t(b.size)) {
-            b.bad = true;
-            return;
-        }
-        int low = 0xffff, high = 0;
-        for (int64_t i = first; i < first + count; i++) {
-            const int index = b.get<uint16_t>(list + 2 * i);
-            low = std::min(low, index);
-            high = std::max(high, index);
-        }
-        const uint32_t start = uint32_t(out.corners.size());
-        std::vector<uint8_t> outside(high - low + 1);
-        for (int i = low; i <= high; i++) {
-            const uint32_t raw = b.get<uint32_t>(from + 4 * (base + i));
-            const int x = px(raw), y = py(raw);
-            // Which sides of the tile it is beyond.
-            outside[i - low] = uint8_t((x < 0) | (y < 0) << 1 | (x > EXTENT) << 2 | (y > EXTENT) << 3);
-            out.corners.push_back({int16_t(x), int16_t(y), uint16_t(style), 0});
-        }
-        for (int64_t i = first; i < first + count; i += 3) {
-            int k[3];
-            for (int c = 0; c < 3; c++)
-                k[c] = b.get<uint16_t>(list + 2 * (i + c)) - low;
-            const int all = outside[k[0]] & outside[k[1]] & outside[k[2]],
-                      any = outside[k[0]] | outside[k[1]] | outside[k[2]];
-            if (all)
-                continue;
-            if (!any)
-                for (int c : k)
-                    out.indices.push_back(start + c);
-            else
-                clip(start + k[0], start + k[1], start + k[2], uint16_t(style));
-        }
-        if (key.kind == BUILDING)
-            outline(style, list, first, count, from + 4 * base);
+    static P point(const apple::ShapeLayer& layer, size_t i) {
+        return {layer.xy[2 * i] * EXTENT, (1 - layer.xy[2 * i + 1]) * EXTENT};
     }
 
-    /** A side of a triangle: its two corners, in one number to sort by, and the third corner. */
-    struct Edge {
-        uint32_t ends;
-        uint16_t third;
-    };
-
-    /**
-     * Lines around the shapes of an area: the sides that only one of its triangles has. Each runs so that the
-     * shape is on the same side of it, which tells the walls of buildings which way they face.
-     */
-    void outline(uint32_t style, int64_t list, int64_t first, int64_t count, int64_t from) {
-        std::vector<Edge> sides;
-        sides.reserve(size_t(count));
-        for (int64_t i = first; i < first + count; i += 3) {
-            uint16_t k[3];
-            for (int c = 0; c < 3; c++)
-                k[c] = b.get<uint16_t>(list + 2 * (i + c));
-            for (int c = 0; c < 3; c++) {
-                const uint32_t p = k[c], q = k[(c + 1) % 3];
-                if (p != q)
-                    sides.push_back({std::min(p, q) << 16 | std::max(p, q), k[(c + 2) % 3]});
-            }
+    static Ring points(const apple::ShapeLayer& layer, size_t shape) {
+        const auto range = layer.shapes[shape];
+        Ring ring;
+        ring.reserve(range.count);
+        for (size_t i = range.start; i < size_t(range.start) + range.count && 2 * i + 1 < layer.xy.size(); i++) {
+            const P p = point(layer, i);
+            // Tiles have a margin, but nothing is many tiles away.
+            ring.push_back({std::clamp(p.x, -16000.f, 24000.f), std::clamp(p.y, -16000.f, 24000.f)});
         }
-        std::sort(sides.begin(), sides.end(), [](const Edge& a, const Edge& z) { return a.ends < z.ends; });
-        const uint32_t start = uint32_t(out.segments.size());
-        for (size_t i = 0, to; i < sides.size(); i = to) {
-            for (to = i; to < sides.size() && sides[to].ends == sides[i].ends;)
-                to++;
-            if (to - i == 1)
-                edge(style, sides[i], from);
-        }
-        if (out.segments.size() > start)
-            tile.runs.push_back({style, start, uint32_t(out.segments.size()) - start});
+        return ring;
     }
 
-    void edge(uint32_t style, const Edge& side, int64_t from) {
-        const uint32_t p = b.get<uint32_t>(from + 4 * int64_t(side.ends >> 16)),
-                       q = b.get<uint32_t>(from + 4 * int64_t(side.ends & 0xffff)),
-                       r = b.get<uint32_t>(from + 4 * int64_t(side.third));
-        int x0 = px(p), y0 = py(p), x1 = px(q), y1 = py(q);
-        // The next tile has those that are outside.
-        if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0) || (x0 > EXTENT && x1 > EXTENT) || (y0 > EXTENT && y1 > EXTENT))
-            return;
-        const int64_t turn = int64_t(x1 - x0) * (py(r) - y0) - int64_t(y1 - y0) * (px(r) - x0);
-        if (turn < 0) {
-            std::swap(x0, x1);
-            std::swap(y0, y1);
-        }
-        out.segments.push_back({int16_t(x0), int16_t(y0), int16_t(x1), int16_t(y1), style, 0});
-    }
-
-    /** Cuts a triangle at the edge of the tile, so that the chip needn't look at every pixel. */
-    void clip(uint32_t i, uint32_t j, uint32_t k, uint16_t style) {
-        struct P {
-            float x, y;
+    void areas(const apple::ShapeLayer& layer) {
+        // Those of each kind of feature, with the style that they have.
+        struct Feature {
+            int order;
+            uint32_t style;
+            size_t first, end;
         };
-
-        P in[10], kept[10];
-        int n = 3;
-        int at = 0;
-        for (uint32_t c : {i, j, k})
-            in[at++] = {float(out.corners[c].x), float(out.corners[c].y)};
-        for (int side = 0; side < 4; side++) {
-            auto depth = [&](P p) {
-                return side == 0 ? p.x : side == 1 ? p.y : side == 2 ? EXTENT - p.x : EXTENT - p.y;
-            };
-            int m = 0;
-            for (int a = 0; a < n; a++) {
-                const P p = in[a], q = in[(a + 1) % n];
-                const float d = depth(p), e = depth(q);
-                if (d >= 0)
-                    kept[m++] = p;
-                if ((d < 0) != (e < 0)) {
-                    const float s = d / (d - e);
-                    kept[m++] = {p.x + (q.x - p.x) * s, p.y + (q.y - p.y) * s};
+        std::vector<Feature> features;
+        std::vector<int64_t> styles(layer.attrs.size(), -1);
+        std::vector<int> orders(layer.attrs.size());
+        std::vector<bool> seen(layer.attrs.size());
+        for (size_t from = 0, to; from < layer.shapes.size(); from = to) {
+            const uint32_t list = layer.shapeAttrs[from];
+            for (to = from + 1; to < layer.shapes.size() && layer.shapeAttrs[to] == list;)
+                to++;
+            if (!list || list >= layer.attrs.size())
+                continue;
+            if (!seen[list]) {
+                seen[list] = true;
+                const auto attrs = asked(layer.attrs[list], key.dark);
+                const int found = sheet.match(attrs);
+                if (found >= 0) {
+                    Style made;
+                    bool any = false;
+                    for (int z = lowest(); z <= highest(); z++) {
+                        const auto v = sheet.resolve(found, attrs, z);
+                        Look l;
+                        l.zoom = z;
+                        l.fill = colour(v, FILL);
+                        l.shown = shown(v) && l.fill >> 24;
+                        any |= l.shown;
+                        made.looks.push_back(l);
+                    }
+                    if (any) {
+                        orders[list] = int(sheet.resolve(found, attrs, key.z).integer(ORDER));
+                        styles[list] = share(tile.areaStyles, areaKnown, std::move(made));
+                    }
                 }
             }
-            n = m;
-            std::copy(kept, kept + n, in);
-            if (n < 3)
-                return;
+            if (styles[list] >= 0 && styles[list] <= 0xffff)
+                features.push_back({orders[list], uint32_t(styles[list]), from, to});
         }
-        const uint32_t start = uint32_t(out.corners.size());
-        for (int a = 0; a < n; a++)
-            out.corners.push_back({int16_t(std::lround(in[a].x)), int16_t(std::lround(in[a].y)), style, 0});
-        for (int a = 2; a < n; a++)
-            for (int c : {0, a - 1, a})
-                out.indices.push_back(start + c);
+        std::stable_sort(features.begin(), features.end(), [](const Feature& a, const Feature& b) {
+            return a.order != b.order ? a.order < b.order : a.style < b.style;
+        });
+        std::vector<Ring> rings;
+        for (const Feature& f : features) {
+            rings.clear();
+            for (size_t i = f.first; i < f.end; i++)
+                if (Ring ring = clip(points(layer, i)); ring.size() >= 3)
+                    rings.push_back(std::move(ring));
+            fill(rings, uint16_t(f.style), out);
+        }
     }
 
-    void road(const Table& t) {
-        const uint32_t style = share(tile.lineStyles, t, 4, [&](Look& l, const Table& s) {
-            l.shown = s.get<uint8_t>(12) != 0;
-            l.fill = s.color(3);
-            l.casing = s.color(7);
-            l.width = s.get<float>(5);
-            l.casingWidth = s.get<float>(6);
-            l.layer = s.get<uint8_t>(2);
-            l.order = s.get<uint8_t>(1);
-            // Borders of countries and of states. The tiles have them fainter than Apple's app draws them.
-            if (l.layer == 20 || l.layer == 19) {
-                const bool state = l.layer == 19;
-                if (state && !key.dark)
-                    l.fill = rgba(0x7f0070, l.fill >> 24);
-                l.fill = (l.fill & 0xffffff) | std::max(l.fill >> 24, state ? 0x3cu : 0x4cu) << 24;
-                l.width = std::max(l.width, state ? 1.2f : 1.5f);
-            }
-            // Apple draws the ways of ferries as hairlines.
-            if (l.layer == 3)
-                l.width *= .35f;
-            if (key.dark)
-                l.fill = night(l.fill);
-            const auto dash = s.field(9) ? dashes.find(s.get<int64_t>(9)) : dashes.end();
-            if (dash != dashes.end())
-                l.dash = dash->second;
-        });
-        const auto& looks = tile.lineStyles[style].looks;
-        if (std::none_of(looks.begin(), looks.end(),
-                         [](auto& l) { return l.shown && (l.width > 0 || l.casingWidth > 0); }))
-            return;
-        const size_t p = t.get<uint8_t>(0);
-        const int64_t n = t.get<int32_t>(2), skip = t.get<int64_t>(1), most = int64_t(b.size / 4);
-        if (p >= points.size() || n < 0 || n > most || skip < 0 || skip > most) {
-            b.bad = true;
-            return;
-        }
-        const int64_t from = points[p].start(0) + 4 * skip;
+    /** A line as segments that carry how far along it they are, for dashes. */
+    void segments(const Ring& line, uint32_t style) {
         const uint32_t first = uint32_t(out.segments.size());
-        int lx = 0, ly = 0;
-        bool jumped = false;
         float along = 0;
-        // Footpaths, on the lower layers, are marked too.
-        const bool oneWay = t.get<uint8_t>(7) == 1 && tile.lineStyles[style].at(std::max(key.z, 14)).layer >= 5;
-        size_t block = first;
-        for (int64_t i = 0; i < n; i++) {
-            const uint32_t raw = b.get<uint32_t>(from + 4 * i);
-            const int x = px(raw), y = py(raw);
-            // As in Apple's shader, what is between two flagged points is not drawn.
-            const bool jump = raw >> 31;
-            if (i && (x != lx || y != ly) && !(jump && jumped)) {
-                out.segments.push_back({int16_t(lx), int16_t(ly), int16_t(x), int16_t(y), style, along});
-                along += std::hypot(float(x - lx), float(y - ly));
-            }
-            // Blocks end where streets meet, at points with either flag.
-            if (oneWay && (jump || raw >> 15 & 1 || i + 1 == n)) {
-                arrow(block);
-                block = out.segments.size();
-            }
-            lx = x;
-            ly = y;
-            jumped = jump;
+        for (size_t i = 1; i < line.size(); i++) {
+            const P p = line[i - 1], q = line[i];
+            if (std::lround(p.x) == std::lround(q.x) && std::lround(p.y) == std::lround(q.y))
+                continue;
+            out.segments.push_back({int16_t(std::lround(p.x)), int16_t(std::lround(p.y)), int16_t(std::lround(q.x)),
+                                    int16_t(std::lround(q.y)), style, along});
+            along += std::hypot(q.x - p.x, q.y - p.y);
         }
         if (out.segments.size() > first)
             tile.runs.push_back({style, first, uint32_t(out.segments.size()) - first});
     }
 
-    void arrow(size_t from) {
-        if (from >= out.segments.size())
-            return;
-        const Segment& last = out.segments.back();
-        const float whole =
-            last.along + std::hypot(float(last.x1 - last.x0), float(last.y1 - last.y0)) - out.segments[from].along;
-        for (size_t i = from; i < out.segments.size(); i++) {
-            const Segment& s = out.segments[i];
-            const float dx = s.x1 - s.x0, dy = s.y1 - s.y0, l = std::hypot(dx, dy),
-                        at = whole / 2 - (s.along - out.segments[from].along);
-            if (at > l)
+    /** What kind of road it is to a driver. */
+    static uint8_t roadClass(const apple::AttrList& attrs) {
+        const auto* c = apple::attrValue(attrs, ROAD_CLASS);
+        if (!c)
+            return ROAD_NONE;
+        if (*c == 9 || *c == 10)
+            return ROAD_HIGHWAY;
+        if (*c >= 5 && *c <= 8)
+            return ROAD_MAIN;
+        if (*c >= 2 && *c <= 4)
+            return ROAD_STREET;
+        return *c == 11 ? ROAD_FERRY : ROAD_NONE;
+    }
+
+    void lines(const apple::ShapeLayer& layer) {
+        std::vector<int64_t> styles(layer.attrs.size(), -1);
+        std::vector<bool> seen(layer.attrs.size());
+        for (size_t i = 0; i < layer.shapes.size(); i++) {
+            const uint32_t list = layer.shapeAttrs[i];
+            if (!list || list >= layer.attrs.size())
                 continue;
-            const float x = s.x0 + dx * at / l, y = s.y0 + dy * at / l;
-            // Those beyond the edge are in the next tile, too.
-            if (x >= 0 && y >= 0 && x < EXTENT && y < EXTENT)
-                tile.oneWays.push_back({x, y, dx / l, dy / l, whole});
-            return;
-        }
-    }
-
-    // A name's position is two shorts, x to the right and y up.
-    float nx(int64_t at) const { return b.get<int16_t>(at); }
-
-    float ny(int64_t at) const { return EXTENT - b.get<int16_t>(at + 2); }
-
-    void name(const Table& t) {
-        Name n;
-        n.text = utf16(t.text(14));
-        if (n.text.empty())
-            return;
-        if (t.count(6, 4))
-            n.line = {nx(t.start(6)), ny(t.start(6))};
-        else
-            curve(t, n.line);
-        if (n.line.empty())
-            return;
-        n.ranked = t.field(8) != 0;
-        n.from = t.get<float>(8);
-        nameLooks(t, n);
-        if (n.looks.empty())
-            return;
-        std::sort(n.looks.begin(), n.looks.end(), [](auto& a, auto& b) { return a.zoom < b.zoom; });
-        nameIcons(t, n);
-        tile.names.push_back(std::move(n));
-    }
-
-    /** How a name is to be written, at each zoom it is styled for. */
-    void nameLooks(const Table& t, Name& n) {
-        each(t, 2, [&](int zoom, const Table& s) {
-            NameLook l;
-            l.zoom = zoom;
-            l.size = std::max(6.f, 48 * s.get<float>(2));
-            l.halo = s.get<float>(1);
-            l.spacing = s.get<float>(16);
-            l.color = s.color(3);
-            l.haloColor = s.color(4);
-            if (key.kind == PLACE)
-                flatten(l);
-            // Streets say when they are heavy; everything else is.
-            l.bold = key.kind != ROAD || s.get<uint8_t>(6) == 10;
-            l.italic = s.get<uint8_t>(9) == 3 || (key.kind == LAND && n.line.size() > 2);
-            const int face = s.get<uint8_t>(5);
-            l.narrow = key.kind == LAND && !l.italic && (face == 2 || face == 5);
-            if (s.get<uint8_t>(9) == 2 && s.field(20))
-                l.dot = b.get<uint8_t>(s.field(20)) / 2.f;
-            n.looks.push_back(std::move(l));
-        });
-    }
-
-    /** Puts the flat colours of Apple's own app in place of those of a kind of place. */
-    static void flatten(NameLook& look) {
-        for (const Flat& f : FLAT)
-            if (look.color == rgba(f.from)) {
-                look.color = rgba(f.name);
-                look.disc = rgba(f.disc);
-                return;
-            }
-    }
-
-    /** The picture beside a name: for each look, the one for the zoom nearest to it. */
-    void nameIcons(const Table& t, Name& n) {
-        const auto icons = t.start(9);
-        const auto count = n.line.size() > 2 ? 0 : t.count(9, 16);
-        for (auto& look : n.looks) {
-            if (look.dot > 0)
-                continue;
-            int best = 1000;
-            for (uint32_t i = 0; i < count; i++) {
-                const int64_t ref = icons + 16 * int64_t(i);
-                const int gap = std::abs(b.get<uint8_t>(ref) - look.zoom);
-                if (gap >= best)
-                    continue;
-                best = gap;
-                const auto found = attributes.find(b.get<int64_t>(ref + 8));
-                look.icon = found == attributes.end() ? "" : found->second;
-            }
-            // Towns have no picture but their dot: the service only knows a grey disc for them.
-            const auto list = "," + look.icon + ",";
-            if (list.find(",6:3,") != std::string::npos || list.find(",6:411,") != std::string::npos)
-                look.icon.clear();
-        }
-    }
-
-    /** The curves for the zoom nearest to this one, as straight pieces. */
-    void curve(const Table& t, std::vector<float>& line) {
-        Table curves;
-        int best = 1000;
-        for (const auto& c : t.tables(5)) {
-            const int gap = std::abs(int(c.get<uint8_t>(0)) - key.z);
-            if (gap < best) {
-                best = gap;
-                curves = c;
-            }
-        }
-        if (!curves)
-            return;
-        const auto n = curves.count(1, 16);
-        for (uint32_t c = 0; c < n; c++) {
-            const int64_t at = curves.start(1) + 16 * int64_t(c);
-            for (int step = c ? 1 : 0; step <= 6; step++) {
-                const float s = float(step) / 6, u = 1 - s;
-                const float w[4] = {u * u * u, 3 * u * u * s, 3 * u * s * s, s * s * s};
-                float x = 0, y = 0;
-                for (int k = 0; k < 4; k++) {
-                    x += w[k] * nx(at + 4 * k);
-                    y += w[k] * ny(at + 4 * k);
+            if (!seen[list]) {
+                seen[list] = true;
+                const auto attrs = asked(layer.attrs[list], key.dark);
+                const int found = sheet.match(attrs);
+                if (found >= 0) {
+                    Style made;
+                    bool any = false;
+                    for (int z = lowest(); z <= highest(); z++) {
+                        const auto v = sheet.resolve(found, attrs, z);
+                        Look l;
+                        l.zoom = z;
+                        l.fill = colour(v, FILL);
+                        l.width = std::clamp(number(v, WIDTH), 0.f, 64.f);
+                        const Color casing = colour(v, CASING);
+                        const float edge = std::clamp(number(v, CASING_WIDTH), 0.f, 16.f);
+                        if (casing >> 24 && edge > 0) {
+                            l.casing = casing;
+                            l.casingWidth = l.width + 2 * edge;
+                        }
+                        l.layer = int(v.integer(ORDER));
+                        // In a layer, the wider roads are over the narrower ones.
+                        l.order = int(l.width * 4);
+                        l.road = roadClass(layer.attrs[list]);
+                        l.shown = shown(v) && ((l.fill >> 24 && l.width > 0) || l.casingWidth > 0);
+                        // Lengths of strokes and gaps, in quarters of a point. A gap of none is a whole line.
+                        if (const auto* d = bytes(v, DASH)) {
+                            bool gaps = d->size() >= 4;
+                            for (size_t k = 0; k + 1 < d->size() && k < 16; k += 2) {
+                                const float length = float((*d)[k] | (*d)[k + 1] << 8) / 4;
+                                l.dash.push_back(length);
+                                gaps &= length > 0;
+                            }
+                            if (!gaps || l.dash.size() % 2)
+                                l.dash.clear();
+                        }
+                        any |= l.shown;
+                        made.looks.push_back(std::move(l));
+                    }
+                    if (any)
+                        styles[list] = share(tile.lineStyles, lineKnown, std::move(made));
                 }
-                line.push_back(x);
-                line.push_back(y);
             }
+            if (styles[list] >= 0)
+                segments(points(layer, i), uint32_t(styles[list]));
         }
     }
 
-    /** Lists of "key:value" that describe places, by hash, as Apple's icon service takes them. */
-    void readAttributes(const Table& top) {
-        const auto features = top.table(10);
-        if (!features)
-            return;
-        std::vector<std::string> lists;
-        for (const auto& list : features.tables(1)) {
-            std::string s;
-            const auto first = list.start(0);
-            const auto n = list.count(0, 16);
-            for (uint32_t i = 0; i < n; i++) {
-                if (i)
-                    s += ',';
-                s += std::to_string(b.get<int32_t>(first + 16 * int64_t(i))) + ":" +
-                     std::to_string(b.get<int64_t>(first + 16 * int64_t(i) + 8));
-            }
-            lists.push_back(std::move(s));
-        }
-        const auto first = features.start(0);
-        const auto n = features.count(0, 16);
-        for (uint32_t i = 0; i < n; i++) {
-            const size_t which = b.get<uint16_t>(first + 16 * int64_t(i) + 8);
-            if (which < lists.size())
-                attributes[b.get<int64_t>(first + 16 * int64_t(i))] = lists[which];
-        }
+    /** How a name is to be written, at each zoom. */
+    NameLook nameLook(const style::Sheet::Values& v, int zoom) const {
+        NameLook l;
+        l.zoom = zoom;
+        l.size = textSize(v);
+        l.color = colour(v, TEXT);
+        l.haloColor = colour(v, TEXT_HALO);
+        l.halo = std::clamp(number(v, HALO), 0.f, 4.f);
+        // In points between letters; names.cpp wants 52nds of the height of the writing.
+        l.spacing = std::clamp(number(v, SPACING), -1.f, 4.f) * 52 / l.size;
+        const std::string font = word(v, FONT);
+        l.italic = font.find("italic") != std::string::npos;
+        l.bold = font.find("bold") != std::string::npos || (key.kind != ROAD && font.find("medium") != std::string::npos);
+        if (const auto at = font.find("width="); at != std::string::npos)
+            l.narrow = std::atoi(font.c_str() + at + 6) < 90;
+        return l;
     }
 
-    void read() {
-        const Table top{&b, b.get<int32_t>(0)};
-        if (const auto resources = top.table(1)) {
-            indices = resources.tables(0);
-            points = resources.tables(2);
+    /** The list of "key:value" that describes a place, from which its icon is found. */
+    static std::string described(const apple::AttrList& attrs) {
+        std::string s;
+        for (const auto& [k, v] : attrs) {
+            if (!s.empty())
+                s += ',';
+            s += std::to_string(k) + ":" + std::to_string(v);
         }
-        for (const auto& entry : top.tables(2))
-            if (const auto style = entry.table(1); style && style.field(0))
-                styles[style.get<int64_t>(0)] = style;
-        if (key.kind == ROAD)
-            for (const auto& p : top.tables(11)) {
-                auto& dash = dashes[p.get<int64_t>(0)];
-                const auto n = std::min(p.count(2, 2), 8u);
-                for (uint32_t i = 0; i < n; i++)
-                    dash.push_back(b.get<uint16_t>(p.start(2) + 2 * i));
-            }
-        for (const auto& t : top.tables(5)) {
-            if (b.bad)
-                return;
-            area(t);
-        }
-        if (key.kind == BUILDING)
-            return;
-        known.clear();
-        for (const auto& t : top.tables(3)) {
-            if (b.bad)
-                return;
-            road(t);
-        }
-        readAttributes(top);
-        for (const auto& t : top.tables(8)) {
-            if (b.bad)
-                return;
-            name(t);
-        }
-        for (const auto& t : top.tables(7)) {
-            const auto text = t.text(0);
-            if (text.empty() || !t.count(2))
+        return s;
+    }
+
+    /** The names of places, which stand at a point. */
+    void places(const apple::VectorTile& from) {
+        const auto& layer = from.points;
+        std::set<uint32_t> done;
+        for (const auto& label : from.placeLabels) {
+            // The first of a point's names is the one in the language of the place.
+            if (label.isShield || label.first >= layer.shapes.size() || !done.insert(label.first).second)
                 continue;
-            const auto at = t.start(2);
-            tile.shields.push_back({"shield/" + std::to_string(t.get<int64_t>(1)) + "/" +
-                                        std::to_string(t.get<uint8_t>(6)) + "/" + std::to_string(t.get<uint8_t>(7)) +
-                                        "/" + text,
-                                    nx(at), ny(at)});
+            const uint32_t list = layer.shapeAttrs[label.first];
+            const size_t at = layer.shapes[label.first].start;
+            if (list >= layer.attrs.size() || 2 * at + 1 >= layer.xy.size())
+                continue;
+            const P p = point(layer, at);
+            // The next tile has those that are outside.
+            if (p.x < 0 || p.y < 0 || p.x >= EXTENT || p.y >= EXTENT)
+                continue;
+            Name n;
+            n.text = utf16(label.text);
+            if (n.text.empty())
+                continue;
+            n.line = {p.x, p.y};
+            n.ranked = true;
+            const auto* category = apple::attrValue(layer.attrs[list], CATEGORY);
+            const auto* least = apple::attrValue(layer.attrs[list], MIN_ZOOM);
+            const auto attrs = asked(layer.attrs[list], key.dark);
+            const int found = sheet.match(attrs);
+            int first = -1;
+            float priority = 100;
+            bool upper = false;
+            for (int z = lowest(); z <= highest(); z++) {
+                NameLook l;
+                if (found >= 0) {
+                    const auto v = sheet.resolve(found, attrs, z);
+                    if (!shown(v) || (key.kind != PLACE && !shown(v, TEXT_SHOWN)))
+                        continue;
+                    l = nameLook(v, z);
+                    upper = v.integer(UPPERCASE);
+                    priority = number(v, PRIORITY, priority);
+                    const std::string dot = word(v, DOT);
+                    if (dot.find("SettlementDot") != std::string::npos)
+                        l.dot = dot.find("Ring") != std::string::npos ? 7 : 6;
+                } else if (key.kind == PLACE && category) {
+                    // A few kinds have no style of their own.
+                    l.zoom = z;
+                    l.size = 10.5f;
+                    l.bold = true;
+                    l.halo = 1.5f;
+                    l.color = key.dark ? rgba(0xd0d0d0) : rgba(0x333333);
+                    l.haloColor = key.dark ? rgba(0x1c1c1e, 0xcc) : rgba(0xf8f8f6, 0xcc);
+                } else
+                    continue;
+                if (!(l.color >> 24))
+                    continue;
+                if (first < 0)
+                    first = z;
+                if (l.dot == 0 && category && key.kind == PLACE)
+                    l.icon = described(layer.attrs[list]);
+                n.looks.push_back(std::move(l));
+            }
+            if (n.looks.empty())
+                continue;
+            if (upper)
+                capitals(n.text);
+            // Of those shown from the same zoom, the smaller the priority the sooner it gets its room.
+            n.from = std::max(float(first > lowest() ? first : 0), least ? float(*least) : 0.f) +
+                     std::clamp(priority, 0.f, 100.f) / 256;
+            tile.names.push_back(std::move(n));
         }
+    }
+
+    /** The names of streets and rivers, written along them, and the signs of roads. */
+    void along(const apple::VectorTile& from) {
+        const auto& layer = from.lines;
+        struct Way {
+            uint32_t list;
+            std::vector<Ring> pieces;
+        };
+        std::map<std::string, Way> ways;
+        std::set<uint32_t> done;
+        std::set<std::string> signs;
+        for (const auto& label : from.roadLabels) {
+            if (label.first >= layer.shapes.size() || !label.count)
+                continue;
+            const size_t end = std::min<size_t>(layer.shapes.size(), size_t(label.first) + label.count);
+            if (label.isShield) {
+                const Ring line = points(layer, label.first + (end - label.first) / 2);
+                if (line.empty() || label.text.empty() || label.text.size() > 12)
+                    continue;
+                const P p = line[line.size() / 2];
+                const std::string icon = "shield/" + std::to_string(label.shield) + "/" + label.text;
+                if (p.x >= 0 && p.y >= 0 && p.x < EXTENT && p.y < EXTENT && signs.insert(icon).second)
+                    tile.shields.push_back({icon, p.x, p.y});
+                continue;
+            }
+            if (!done.insert(label.first).second)
+                continue;
+            auto [at, fresh] = ways.try_emplace(label.text);
+            if (fresh)
+                at->second.list = layer.shapeAttrs[label.first];
+            for (size_t i = label.first; i < end; i++)
+                if (Ring line = points(layer, i); line.size() >= 2)
+                    at->second.pieces.push_back(std::move(line));
+        }
+        for (auto& [text, way] : ways) {
+            const std::u16string written = utf16(text);
+            if (written.empty() || way.list >= layer.attrs.size())
+                continue;
+            const auto attrs = style::Sheet::textAttributes(asked(layer.attrs[way.list], key.dark));
+            const int found = sheet.match(attrs);
+            if (found < 0)
+                continue;
+            std::vector<NameLook> looks;
+            bool upper = false, visible = false;
+            for (int z = lowest(); z <= highest(); z++) {
+                const auto v = sheet.resolve(found, attrs, z);
+                if (!shown(v, TEXT_SHOWN) || !(colour(v, TEXT) >> 24))
+                    continue;
+                visible |= z >= key.z && z <= key.z + 2;
+                upper = v.integer(UPPERCASE);
+                looks.push_back(nameLook(v, z));
+            }
+            if (!visible)
+                continue;
+            join(way.pieces);
+            for (const Ring& piece : way.pieces) {
+                Name n;
+                n.text = written;
+                if (upper)
+                    capitals(n.text);
+                for (const P p : piece) {
+                    n.line.push_back(p.x);
+                    n.line.push_back(p.y);
+                }
+                n.looks = looks;
+                tile.names.push_back(std::move(n));
+            }
+        }
+    }
+
+    /** Puts pieces that meet end to start into one, so that there is room for a name. */
+    static void join(std::vector<Ring>& pieces) {
+        auto meet = [](P a, P b) {
+            return std::abs(a.x - b.x) < 2 && std::abs(a.y - b.y) < 2;
+        };
+        // A very common name is not worth the time.
+        if (pieces.size() > 200)
+            return;
+        for (size_t i = 0; i < pieces.size(); i++)
+            for (size_t j = i + 1; j < pieces.size();) {
+                Ring &a = pieces[i], &b = pieces[j];
+                if (meet(a.back(), b.front()))
+                    a.insert(a.end(), b.begin() + 1, b.end());
+                else if (meet(b.back(), a.front()))
+                    a.insert(a.begin(), b.begin(), b.end() - 1);
+                else {
+                    j++;
+                    continue;
+                }
+                pieces.erase(pieces.begin() + long(j));
+                j = i + 1;
+            }
+    }
+
+    /** An arrow in the middle of each piece of a one way street. */
+    void arrows(const apple::VectorTile& from) {
+        for (const auto& way : from.oneWays) {
+            if (way.first >= from.lines.shapes.size())
+                continue;
+            const uint32_t list = from.lines.shapeAttrs[way.first];
+            if (list >= from.lines.attrs.size() || roadClass(from.lines.attrs[list]) == ROAD_NONE)
+                continue;
+            Ring line = points(from.lines, way.first);
+            if (way.way == 2)
+                std::reverse(line.begin(), line.end());
+            float whole = 0;
+            for (size_t i = 1; i < line.size(); i++)
+                whole += std::hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y);
+            float left = whole / 2;
+            for (size_t i = 1; i < line.size(); i++) {
+                const float dx = line[i].x - line[i - 1].x, dy = line[i].y - line[i - 1].y, l = std::hypot(dx, dy);
+                if (left > l || l <= 0) {
+                    left -= l;
+                    continue;
+                }
+                const float x = line[i - 1].x + dx * left / l, y = line[i - 1].y + dy * left / l;
+                if (x >= 0 && y >= 0 && x < EXTENT && y < EXTENT)
+                    tile.oneWays.push_back({x, y, dx / l, dy / l, whole});
+                break;
+            }
+        }
+    }
+
+    /**
+     * Footprints, and around each the lines that are its edge and, under it, its walls. Each runs so that the
+     * building is on the same side of it, which tells the walls which way they face.
+     */
+    void buildings(const iosmaps::BuildingTopology& t) {
+        if (t.xyScaleBits < 1 || t.xyScaleBits > 30)
+            return;
+        Style roof, edge;
+        for (int z = lowest(); z <= highest(); z++) {
+            Look l;
+            l.zoom = z;
+            l.shown = true;
+            l.fill = key.dark ? rgba(0x39455a) : rgba(0xe9e9e2);
+            roof.looks.push_back(l);
+            l.fill = key.dark ? rgba(0x4a5568) : rgba(0xd9d7d4);
+            l.width = z < 15 ? .35f : z < 17 ? .6f : .8f;
+            l.casing = key.dark ? rgba(0x4a5070) : rgba(0xc9c7c4);
+            l.casingWidth = wallWidth(float(z));
+            edge.looks.push_back(l);
+        }
+        tile.areaStyles.push_back(std::move(roof));
+        tile.lineStyles.push_back(std::move(edge));
+        const uint32_t start = uint32_t(out.segments.size());
+        const float scale = float(1.0 / double(uint64_t{1} << (t.xyScaleBits - 1)));
+        const auto& s = t.stream;
+        size_t i = 0;
+        std::vector<Ring> rings, cut;
+        // Six words for each building, the first being its number of parts; four for each part, the first being
+        // its number of holes; then the rings, each a count and that many x, y and z.
+        while (i + 6 <= s.size()) {
+            const uint32_t parts = s[i];
+            i += 6;
+            for (uint32_t part = 0; part < parts; part++) {
+                if (i + 4 > s.size())
+                    return;
+                const uint32_t holes = s[i];
+                i += 4;
+                rings.clear();
+                bool raised = false;
+                for (uint32_t r = 0; r <= holes; r++) {
+                    if (i >= s.size())
+                        return;
+                    const size_t n = s[i++];
+                    if (n > (s.size() - i) / 3)
+                        return;
+                    Ring ring;
+                    for (size_t v = 0; v < n; v++, i += 3) {
+                        const float x = (float(t.xyOffset) + float(int32_t(s[i]))) * scale,
+                                    y = (float(t.xyOffset) + float(int32_t(s[i + 1]))) * scale;
+                        ring.push_back({std::clamp(x, -2.f, 3.f) * EXTENT, (1 - std::clamp(y, -1.f, 2.f)) * EXTENT});
+                        raised |= s[i + 2] != 0;
+                    }
+                    if (ring.size() > 3 && ring.front().x == ring.back().x && ring.front().y == ring.back().y)
+                        ring.pop_back();
+                    if (ring.size() < 3)
+                        continue;
+                    // The outside goes one way around and holes the other.
+                    if ((area(ring) < 0) != (r > 0))
+                        std::reverse(ring.begin(), ring.end());
+                    rings.push_back(std::move(ring));
+                }
+                // Parts that lie all at no height at all are not buildings.
+                if (!raised)
+                    continue;
+                cut.clear();
+                for (const Ring& ring : rings) {
+                    if (Ring c = clip(ring); c.size() >= 3)
+                        cut.push_back(std::move(c));
+                    for (size_t v = 0; v < ring.size(); v++) {
+                        const P p = ring[v], q = ring[(v + 1) % ring.size()];
+                        // The next tile has those that are outside.
+                        if ((p.x < 0 && q.x < 0) || (p.y < 0 && q.y < 0) || (p.x > EXTENT && q.x > EXTENT) ||
+                            (p.y > EXTENT && q.y > EXTENT))
+                            continue;
+                        out.segments.push_back({int16_t(std::lround(p.x)), int16_t(std::lround(p.y)),
+                                                int16_t(std::lround(q.x)), int16_t(std::lround(q.y)), 0, 0});
+                    }
+                }
+                fill(cut, 0, out);
+            }
+        }
+        if (out.segments.size() > start)
+            tile.runs.push_back({0, start, uint32_t(out.segments.size()) - start});
+    }
+
+    void read(const uint8_t* data, size_t size) {
+        if (key.kind == BUILDING) {
+            const auto chapter = apple::readTileChapter(data, size, 142);
+            if (!chapter.empty())
+                buildings(iosmaps::building_topology(chapter.data(), chapter.size()));
+            return;
+        }
+        const auto from = apple::decodeVectorTile(data, size, unsigned(key.z));
+        if (key.kind == LAND)
+            areas(from.polygons);
+        if (key.kind == ROAD) {
+            lines(from.lines);
+            arrows(from);
+        }
+        if (key.kind != PLACE)
+            along(from);
+        places(from);
     }
 };
 
@@ -664,14 +752,33 @@ const NameLook& Name::at(int zoom) const {
     return nearest(looks, zoom);
 }
 
+bool loadStyle(const uint8_t* data, size_t size) {
+    try {
+        std::shared_ptr<const style::Sheet> read = style::Sheet::parse(data, size);
+        std::lock_guard l(sheetLock);
+        sheet = std::move(read);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 std::shared_ptr<Tile> decode(const uint8_t* data, size_t size, Key key, Shapes& shapes) {
     auto tile = std::make_shared<Tile>();
     if (!size)
         return tile;
-    Reader reader{{data, size}, key, shapes, *tile, {}, {}, {}, {}, {}, {}};
-    reader.read();
-    if (reader.b.bad)
+    std::shared_ptr<const style::Sheet> with;
+    {
+        std::lock_guard l(sheetLock);
+        with = sheet;
+    }
+    if (!with)
         return nullptr;
+    try {
+        Reader{*with, key, shapes, *tile, {}, {}}.read(data, size);
+    } catch (const std::exception&) {
+        return nullptr;
+    }
     // In the order they are drawn in, so that a layer goes to the chip in one piece.
     auto rank = [&](const Run& r) {
         const Look& l = tile->lineStyles[r.style].at(key.z);

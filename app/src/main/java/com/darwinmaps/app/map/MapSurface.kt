@@ -156,16 +156,17 @@ class MapSurface(
     }.apply { allowCoreThreadTimeOut(true) }
 
     private val tiles: TileStore = TileStore(
-        scope, DiskCache(context.cacheDir.resolve("tiles-$language"), 250L shl 20),
+        scope, DiskCache(context.cacheDir.resolve("vmp4"), 250L shl 20),
         { key ->
             if (key.kind == Kind.Satellite) apple.satellite(key.z, key.x, key.y)
-            else apple.vector(key.kind.path, key.dark, key.z, key.x, key.y)
+            else apple.vector(key.kind.path, key.z, key.x, key.y)
         },
         ::deliver,
         { post { onArrived() } },
         { post { onFailed() } },
         readers.asCoroutineDispatcher(),
         offline,
+        apple::ready,
     )
     private val pictureFiles = DiskCache(context.cacheDir.resolve("pictures-$language"), 20L shl 20)
     private val pictures = ConcurrentHashMap<String, Picture>()
@@ -206,7 +207,7 @@ class MapSurface(
         map?.look(view)
         scope.launch {
             try {
-                apple.warm()
+                apple.ready()
             } catch (e: IOException) {
                 // The first tile will try again, and say if it fails.
             }

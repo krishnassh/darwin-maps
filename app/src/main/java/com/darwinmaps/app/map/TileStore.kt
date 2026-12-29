@@ -83,6 +83,8 @@ class TileStore(
     private val reading: CoroutineContext = Dispatchers.Default,
     /** What the user keeps on the phone. */
     private val offline: Offline? = null,
+    /** Sees to it that tiles can be read. */
+    private val ready: suspend () -> Unit = {},
 ) {
     private val jobs = HashMap<Long, Job>()
     // Buildings are the heaviest, and must not hold up the rest.
@@ -113,9 +115,11 @@ class TileStore(
 
     /** Tries until the tile has come or is no longer wanted. */
     private suspend fun load(key: TileKey) {
-        val name = "${key.kind.path}/${key.dark}/${key.z}/${key.x}/${key.y}"
+        // Both looks of the map are drawn from the same tile.
+        val name = "${key.kind.path}/${key.z}/${key.x}/${key.y}"
         while (true) {
             try {
+                ready()
                 val kept = cache.read(name)
                 if (kept != null && withContext(reading) { deliver(key, kept) }) return arrived()
                 offline?.tile(key, false)?.let { if (withContext(reading) { deliver(key, it) }) return arrived() }

@@ -300,6 +300,12 @@ NATIVE(jobjectArray, find)(JNIEnv* e, jobject, jlong h, jfloat x, jfloat y, jdou
     return out;
 }
 
+JNIEXPORT jboolean JNICALL Java_com_darwinmaps_app_map_TileNames_style(JNIEnv* e, jobject, jbyteArray data) {
+    std::vector<uint8_t> bytes(e->GetArrayLength(data));
+    e->GetByteArrayRegion(data, 0, jsize(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+    return loadStyle(bytes.data(), bytes.size());
+}
+
 JNIEXPORT jobjectArray JNICALL Java_com_darwinmaps_app_map_TileNames_pictures(JNIEnv* e, jobject, jint kind,
                                                                               jbyteArray data) {
     std::vector<uint8_t> bytes(e->GetArrayLength(data));

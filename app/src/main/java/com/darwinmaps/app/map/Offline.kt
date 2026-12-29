@@ -119,7 +119,7 @@ class Kept(val area: Area, val detail: Detail, val night: Boolean, val since: Lo
         val part = File(folder, "$file.part")
         part.writeText(JSONObject().put("id", area.id).put("name", area.name).put("note", area.note)
             .put("south", area.box.south).put("west", area.box.west).put("north", area.box.north).put("east", area.box.east)
-            .put("detail", detail.name).put("night", night).put("since", since).put("whole", whole).toString())
+            .put("format", FORMAT).put("detail", detail.name).put("night", night).put("since", since).put("whole", whole).toString())
         if (!part.renameTo(File(folder, "$file.json"))) throw IOException("Can't write")
     }
 
@@ -131,9 +131,12 @@ class Kept(val area: Area, val detail: Detail, val night: Boolean, val since: Lo
     companion object {
         fun read(file: File): Kept? = try {
             val o = JSONObject(file.readText())
+            // What was kept in an older format can't be read any more, and is there to be fetched again.
+            val old = o.optInt("format") != FORMAT
+            if (old) File(file.parentFile, file.name.removeSuffix(".json") + ".pack").delete()
             Kept(Area(o.getString("id"), o.getString("name"), o.getString("note"),
                 Box(o.getDouble("south"), o.getDouble("west"), o.getDouble("north"), o.getDouble("east"))),
-                Detail.valueOf(o.getString("detail")), o.getBoolean("night"), o.getLong("since"), o.getBoolean("whole"),
+                Detail.valueOf(o.getString("detail")), o.getBoolean("night"), o.getLong("since"), !old && o.getBoolean("whole"),
                 file.parentFile!!)
         } catch (e: JSONException) {
             null
@@ -142,6 +145,8 @@ class Kept(val area: Area, val detail: Detail, val night: Boolean, val since: Lo
         } catch (e: IllegalArgumentException) {
             null
         }
+
+        private const val FORMAT = 2
 
         fun hash(text: String): Long =
             java.nio.ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(text.toByteArray())).getLong()

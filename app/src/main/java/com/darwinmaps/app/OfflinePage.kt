@@ -107,9 +107,8 @@ private fun Note(text: String) = Text(text, Modifier.padding(18.dp), secondaryIn
 
 @Composable
 private fun Choosing(area: Area, maps: OfflineMaps, onCancel: () -> Unit, onDownload: (Detail, Boolean) -> Unit) {
-    var night by remember { mutableStateOf(true) }
     val room = remember { maps.room() }
-    fun fits(detail: Detail) = detail.tiles(area.box) <= OfflineMaps.MOST_TILES && detail.bytes(area.box, night) < room
+    fun fits(detail: Detail) = detail.tiles(area.box) <= OfflineMaps.MOST_TILES && detail.bytes(area.box, false) < room
     var detail by remember { mutableStateOf(Detail.entries.lastOrNull { fits(it) && it.tiles(area.box) < 12_000 }
         ?: Detail.entries.firstOrNull(::fits)) }
     Column {
@@ -130,8 +129,8 @@ private fun Choosing(area: Area, maps: OfflineMaps, onCancel: () -> Unit, onDown
                         Text(
                             if (it.tiles(area.box) > OfflineMaps.MOST_TILES) "Too large an area for this much detail"
                             else if (!fits) "Not enough room on the phone"
-                            else "About ${formatBytes(it.bytes(area.box, night))} · ${
-                                formatDuration((OfflineMaps.minutes(it.tiles(area.box), night) * 60).toInt())}",
+                            else "About ${formatBytes(it.bytes(area.box, false))} · ${
+                                formatDuration((OfflineMaps.minutes(it.tiles(area.box), false) * 60).toInt())}",
                             color = secondaryInk(), size = 13.sp)
                     }
                     if (detail == it) Text("✓", color = AppleBlue, weight = FontWeight.Bold)
@@ -139,10 +138,10 @@ private fun Choosing(area: Area, maps: OfflineMaps, onCancel: () -> Unit, onDown
             }
         }
         Spacer(Modifier.height(16.dp))
-        Group { Line("Day and Night Colors", { night = !night }) { Switch(night) } }
         Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CapsuleButton("Cancel", Modifier.weight(1f), onClick = onCancel)
-            CapsuleButton("Download", Modifier.weight(1f), AppleBlue) { detail?.takeIf(::fits)?.let { onDownload(it, night) } }
+            CapsuleButton("Download", Modifier.weight(1f), AppleBlue) { // Day and night are drawn from the same tiles.
+                detail?.takeIf(::fits)?.let { onDownload(it, false) } }
         }
     }
 }

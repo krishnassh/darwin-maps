@@ -3,7 +3,7 @@
 package com.darwinmaps.app.lookaround
 
 import com.darwinmaps.app.LatLon
-import com.darwinmaps.app.apple.AppleTiles
+import com.darwinmaps.app.apple.MapKitKeys
 import com.darwinmaps.app.apple.MapKey
 import com.darwinmaps.app.apple.StatusException
 import com.darwinmaps.app.apple.USER_AGENT
@@ -11,14 +11,13 @@ import com.darwinmaps.app.apple.network
 import com.darwinmaps.app.apple.send
 import com.darwinmaps.app.distanceMeters
 import java.io.IOException
-import java.util.Locale
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
 private const val SERVICE = "https://cdn.apple-mapkit.com"
 
-private val tiles by lazy { AppleTiles(network, Locale.getDefault().toLanguageTag()) }
+private val tiles by lazy { MapKitKeys(network) }
 
 @Volatile
 private var pictures: String? = null

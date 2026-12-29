@@ -1,5 +1,4 @@
-// The layout of Apple's tiles is from krishnassh/darwin-maps-server (GPL-3.0), which read it
-// from the renderer on maps.apple.com. It can change without notice.
+// What one of Apple's tiles holds, once read: see tile.cpp.
 #pragma once
 #include <cmath>
 #include <algorithm>
@@ -7,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 /** The width of a tile in its own units. */
@@ -32,6 +32,9 @@ constexpr Color rgba(uint32_t rgb, uint32_t a = 255) {
     return (rgb >> 16 & 0xff) | (rgb & 0xff00) | (rgb & 0xff) << 16 | a << 24;
 }
 
+/** What kind of road a line is to a driver. */
+constexpr uint8_t ROAD_NONE = 0, ROAD_STREET = 1, ROAD_MAIN = 2, ROAD_HIGHWAY = 3, ROAD_FERRY = 4;
+
 /** How a road, border or area looks at one zoom. */
 struct Look {
     int zoom = 0;
@@ -40,6 +43,7 @@ struct Look {
     float width = 0, casingWidth = 0;
     /** Roads are drawn by layer, and in a layer by order. */
     int layer = 0, order = 0;
+    uint8_t road = ROAD_NONE;
     /** Lengths of strokes and gaps in dp, by turns. Empty for a whole line. */
     std::vector<float> dash;
 };
@@ -129,6 +133,9 @@ struct Tile {
     std::vector<Shield> shields;
     std::vector<OneWay> oneWays;
 };
+
+/** Takes Apple's stylesheet, without which no tile can be read. Returns false if it makes no sense. */
+bool loadStyle(const uint8_t* data, size_t size);
 
 /** Reads a tile, or returns null if it is damaged. Never reads outside [data]. */
 std::shared_ptr<Tile> decode(const uint8_t* data, size_t size, Key key, Shapes& shapes);

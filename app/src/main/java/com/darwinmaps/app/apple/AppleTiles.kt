@@ -1,25 +1,31 @@
-// Ported from Go: mapkit/ in krishnassh/darwin-maps-server (GPL-3.0).
+// How the iPhone asks for its map: from IvanChanPing/iosmaps-core (https://github.com/IvanChanPing/iosmaps-core),
+// used with the author's permission. It can change without notice.
 
 package com.darwinmaps.app.apple
 
+import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import org.json.JSONException
-import org.json.JSONObject
 
-const val USER_AGENT = "DarwinMaps/1.0 (Android)"
-private const val PAGE = "https://maps.apple.com/"
 
 /** Shared by everything that asks for something, so that connections are used again. */
 val network: OkHttpClient by lazy {
@@ -54,61 +60,154 @@ suspend fun OkHttpClient.send(request: Request): Body = suspendCancellableCorout
     })
 }
 
-/** What the page's token is exchanged for: a key for half an hour, and what is current. */
-class MapKey(
-    val key: String, val mapVersion: String, val imageryVersion: String, val country: String, val until: Long,
-    /** What Look Around's manifest is asked with, and where it is. */
-    val token: String = "", val manifest: String = "",
-) {
+private const val MANIFEST = "https://gspe35-ssl.ls.apple.com/geo_manifest/dynamic/config?application=geod" +
+    "&application_version=1&country_code=US&hardware=iPhone17,1&os=ios&os_build=24B156&os_version=27.2.1"
+private const val SECRET = "4cjLaD4jGRwlQ9U"
+private const val DAY = 86_400_000L
+
+/** One kind of tile: where it is asked for and which of it is current. */
+class Tileset(val url: String, val style: Int, val scale: Int, val size: Int, val version: Long, val plain: Boolean)
+
+/** A file that the manifest names, with what it has to hash to. */
+class Resource(val type: Int, val name: String, val sha1: String, val scale: Int)
+
+/** What the iPhone is told about its map: what there is, where, and since when. */
+class Manifest(val token: String, val tilesets: List<Tileset>, val resources: List<Resource>, val base: String) {
+    fun tileset(style: Int, scale: Int = 0): Tileset {
+        val all = tilesets.filter { it.style == style && it.scale == scale && it.size == 2 }
+        return all.firstOrNull { it.plain } ?: all.firstOrNull() ?: throw IOException("Apple has no tiles of style $style")
+    }
+
+    /** The standard look of the map. */
+    fun stylesheet() = resources.firstOrNull { it.type == 0 && it.scale <= 1 && Regex("default-\\d+\\.styl").matches(it.name) }
+        ?: throw IOException("Apple names no stylesheet")
+
     companion object {
-        fun parse(json: String, now: Long): MapKey {
-            val answer = JSONObject(json)
-            var map = ""
-            var imagery = ""
-            val sources = answer.getJSONArray("tileSources")
-            for (i in 0 until sources.length()) {
-                val source = sources.getJSONObject(i)
-                val version = Regex("[?&]v=(\\d+)").find(source.optString("path"))?.groupValues?.get(1) ?: continue
-                if (source.optString("tileSource") == "satellite") imagery = version else map = version
+        fun read(data: ByteArray): Manifest {
+            var token = ""
+            var base = ""
+            val tilesets = ArrayList<Tileset>()
+            val resources = ArrayList<Resource>()
+            fun List<PbField>.field(number: Int) = firstOrNull { it.number == number }
+            for (field in readProto(data)) when (field.number) {
+                30 -> token = field.string
+                2 -> {
+                    val set = field.fields()
+                    val version = set.field(5)?.fields()?.field(1)?.value ?: continue
+                    tilesets += Tileset(set.field(1)?.string ?: continue, set.field(3)?.value?.toInt() ?: 0,
+                        set.field(6)?.value?.toInt() ?: 0, set.field(7)?.value?.toInt() ?: 0, version,
+                        set.field(16)?.value == 1L)
+                }
+                72 -> {
+                    val resource = field.fields()
+                    val hash = resource.field(3)
+                    resources += Resource(resource.field(1)?.value?.toInt() ?: 0, resource.field(2)?.string ?: continue,
+                        when {
+                            hash == null -> ""
+                            hash.to - hash.from == 20 -> hex(hash.data.copyOfRange(hash.from, hash.to))
+                            else -> hash.string.lowercase()
+                        },
+                        resource.field(5)?.fields()?.field(1)?.value?.toInt() ?: 0)
+                }
+                92 -> field.fields().field(2)?.fields()?.field(1)?.let { base = it.string }
             }
-            if (map.isEmpty() || imagery.isEmpty()) throw JSONException("no versions")
-            return MapKey(
-                answer.getString("accessKey"), map, imagery, answer.optString("countryCode", "US"),
-                now + answer.optLong("expiresInSeconds", 600) * 1000,
-                answer.optJSONObject("authInfo")?.optString("access_token").orEmpty(), answer.optString("mmanPath"))
+            if (token.isEmpty() || tilesets.isEmpty() || !base.startsWith("https://")) throw IOException("The manifest can't be read")
+            return Manifest(token, tilesets, resources, base)
         }
     }
 }
 
-/** Fetches what the map is drawn from, needing no developer key. */
-class AppleTiles(private val http: OkHttpClient, private val language: String) {
-    private val lock = Mutex()
-    private var held: MapKey? = null
+private fun hex(data: ByteArray) = data.joinToString("") { "%02x".format(it) }
 
-    /** The key now held, or a new one if it is about to end or is the one [refused]. */
-    suspend fun key(refused: MapKey? = null): MapKey = lock.withLock {
-        held?.takeIf { it !== refused && it.until - System.currentTimeMillis() > 60_000 }?.let { return it }
-        val page = get(PAGE.toHttpUrl(), "map page")
-        val token = Regex("data-token=\"([^\"]+)\"").find(String(page.bytes))?.groupValues?.get(1)
-            ?: throw IOException("The map page has no token")
-        val answer = get(
-            "https://cdn.apple-mapkit.com/ma/bootstrap?apiVersion=2&mkjsVersion=6.1.210&poi=1".toHttpUrl(), "map key",
-            "Authorization" to "Bearer $token", "Origin" to PAGE.trimEnd('/'), "Referer" to PAGE)
-        try {
-            MapKey.parse(String(answer.bytes), System.currentTimeMillis()).also { held = it }
-        } catch (e: JSONException) {
-            throw IOException("The map key can't be read")
+private fun hash(kind: String, text: String) = MessageDigest.getInstance(kind).digest(text.toByteArray())
+
+/** What a request for a tile is signed with. */
+fun tileToken(token: String, version: Long): String {
+    val mac = Mac.getInstance("HmacSHA256")
+    mac.init(SecretKeySpec(hash("SHA-512", SECRET + token), "HmacSHA256"))
+    return Base64.getEncoder().encodeToString(mac.doFinal(version.toString().toByteArray()))
+}
+
+/** The key that goes on the address of a picture of the ground: it is good for that address alone, for a while. */
+fun accessKey(token: String, pathAndQuery: String, expiry: Long, nonce: String): String {
+    val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(hash("SHA-256", SECRET + token + nonce), "AES"), IvParameterSpec(ByteArray(16)))
+    val sealed = cipher.doFinal((pathAndQuery + expiry + nonce).toByteArray())
+    return "${expiry}_${nonce}_${Base64.getEncoder().encodeToString(sealed)}"
+}
+
+private fun percent(text: String) = buildString {
+    for (byte in text.toByteArray()) {
+        val c = byte.toInt().toChar()
+        if (c.isLetterOrDigit() && c.code < 128 || c in "_.-~") append(c) else append("%%%02X".format(byte.toInt() and 0xff))
+    }
+}
+
+/**
+ * Fetches what the map is drawn from. [folder] keeps what reading any tile takes, which has to be there with no
+ * connection too; [style] takes the stylesheet, and returns whether it made sense.
+ */
+class AppleTiles(private val http: OkHttpClient, private val folder: File, private val style: (ByteArray) -> Boolean) {
+    private val lock = Mutex()
+    private var held: Manifest? = null
+    private var since = 0L
+    /** The name of the stylesheet that has been taken. */
+    private var styled: String? = null
+
+    /** Sees to it that tiles can be read, from what is kept if that is all there is. */
+    suspend fun ready() {
+        if (styled == null) manifest()
+    }
+
+    /** The manifest of the last day, or a new one if it is older or is the one [refused]. */
+    private suspend fun manifest(refused: Manifest? = null): Manifest = lock.withLock {
+        withContext(Dispatchers.IO) {
+            val file = File(folder, "manifest")
+            val sheet = File(folder, "stylesheet")
+            if (held == null && file.exists()) try {
+                held = Manifest.read(file.readBytes())
+                since = file.lastModified()
+                if (sheet.exists() && style(sheet.readBytes())) styled = File(folder, "stylesheet.name").readText()
+            } catch (e: IOException) {
+                // It is fetched again.
+            }
+            val kept = held
+            val now = System.currentTimeMillis()
+            if (kept != null && kept !== refused && now - since < DAY && styled == kept.stylesheet().name) return@withContext kept
+            try {
+                val data = get(MANIFEST, "manifest").bytes
+                val fresh = Manifest.read(data)
+                val named = fresh.stylesheet()
+                if (styled != named.name) {
+                    val bytes = get(fresh.base + "stylesheet/" + named.name, "stylesheet").bytes
+                    if (named.sha1.isNotEmpty() && hex(MessageDigest.getInstance("SHA-1").digest(bytes)) != named.sha1)
+                        throw IOException("The stylesheet is not the one named")
+                    if (!style(bytes)) throw IOException("The stylesheet can't be read")
+                    keep(sheet, bytes)
+                    keep(File(folder, "stylesheet.name"), named.name.toByteArray())
+                    styled = named.name
+                }
+                keep(file, data)
+                since = now
+                fresh.also { held = it }
+            } catch (e: IOException) {
+                // An old one is better than none, unless it is no good any more. Not asked again for a while.
+                if (kept == null || styled == null || kept === refused) throw e
+                since = now - DAY + 600_000
+                kept
+            }
         }
     }
 
-    /** Gets a key ahead of the first tile, which would otherwise wait for it. */
-    suspend fun warm() {
-        key()
+    private fun keep(file: File, data: ByteArray) {
+        folder.mkdirs()
+        val part = File.createTempFile("part", null, folder)
+        part.writeBytes(data)
+        if (!part.renameTo(file)) throw IOException("Can't write")
     }
 
-    private suspend fun get(url: HttpUrl, what: String, vararg headers: Pair<String, String>): Body {
-        val request = Request.Builder().url(url)
-            .header("User-Agent", USER_AGENT).header("Accept-Language", "$language,en;q=0.8")
+    private suspend fun get(url: String, what: String, vararg headers: Pair<String, String>): Body {
+        val request = Request.Builder().url(url).header("User-Agent", IOS_USER_AGENT)
         headers.forEach { request.header(it.first, it.second) }
         val body = http.send(request.build())
         // 204 is a tile with nothing in it.
@@ -116,54 +215,51 @@ class AppleTiles(private val http: OkHttpClient, private val language: String) {
         return body
     }
 
-    private suspend fun keyed(what: String, url: (MapKey) -> HttpUrl.Builder): ByteArray {
-        val first = key()
-        fun address(key: MapKey) = url(key).addQueryParameter("accessKey", key.key).build()
+    /** Asks by the manifest, and by a new one if the old turns out to be out of date. */
+    private suspend fun <T> current(ask: suspend (Manifest) -> T): T {
+        val first = manifest()
         return try {
-            get(address(first), what)
+            ask(first)
         } catch (e: StatusException) {
-            // Keys can be withdrawn early.
-            if (e.status != 401 && e.status != 403) throw e
-            get(address(key(refused = first)), what)
-        }.bytes
-    }
-
-    /** A vector tile: "standard", "road", "poi" or "building". */
-    suspend fun vector(kind: String, dark: Boolean, z: Int, x: Int, y: Int) = keyed("$kind tile") {
-        service("vtile", it, dark).add("x" to x, "y" to y, "z" to z, "scale" to 1, "type" to kind,
-            "region" to it.country,
-            // Without tap, a road tile has its names only as pictures of letters.
-            "tap" to 1)
-    }
-
-    /** A picture of the ground, 512 pixels square. */
-    suspend fun satellite(z: Int, x: Int, y: Int) = keyed("satellite tile") {
-        "https://sat-cdn.apple-mapkit.com/tile".toHttpUrl().newBuilder().add(
-            "style" to 7, "size" to 2, "scale" to 1, "v" to it.imageryVersion, "x" to x, "y" to y, "z" to z)
-    }
-
-    /**
-     * The picture a tile names, or nothing if there is none: "poi/zoom/attributes" at three
-     * times its size in points, or "shield/id/variant/size/text" at twice.
-     */
-    suspend fun picture(name: String, dark: Boolean) = keyed("picture") {
-        val parts = name.split('/', limit = 5)
-        if (parts[0] == "poi") {
-            service("icon", it, dark).add("scale" to 3, "subtype" to "poi", "zoom" to parts[1], "attributes" to parts[2])
-        } else {
-            service("shield", it, dark).add("scale" to 2, "id" to parts[1], "variant" to parts[2],
-                "sizeGroup" to parts[3], "text" to parts[4])
+            if (e.status !in listOf(401, 403, 410)) throw e
+            ask(manifest(refused = first))
         }
     }
 
-    private fun service(path: String, key: MapKey, dark: Boolean) =
-        "https://cdn.apple-mapkit.com/md/v1/$path".toHttpUrl().newBuilder().add(
-            "style" to 1, "v" to key.mapVersion, "lang" to language, "country" to key.country,
-            "tint" to if (dark) "dark" else "light", "emphasis" to "standard")
-
-    private fun HttpUrl.Builder.add(vararg values: Pair<String, Any>) = apply {
-        values.forEach { addQueryParameter(it.first, it.second.toString()) }
+    /** A vector tile: "standard", "road", "poi" or "building". Both looks of the map are drawn from the same. */
+    suspend fun vector(kind: String, z: Int, x: Int, y: Int): ByteArray = current { manifest ->
+        val number = when (kind) {
+            "standard" -> 1
+            "road" -> 20
+            "poi" -> 68
+            else -> 73
+        }
+        val set = manifest.tileset(number)
+        val url = set.url.substringBefore('?')
+        val query = set.url.substringAfter('?', "")
+        val data = get(url, "$kind tile",
+            "Maps-Tile-X" to "$x", "Maps-Tile-Y" to "$y", "Maps-Tile-Z" to "$z",
+            "Maps-Tile-Style" to (if (query.isEmpty()) "" else "$query&") + "style=$number&size=2&scale=0&v=${set.version}",
+            "Maps-Auth-Token" to tileToken(manifest.token, set.version)).bytes
+        if (String(data) == "EMPTY") ByteArray(0) else data
     }
+
+    /** A picture of the ground, 512 pixels square. */
+    suspend fun satellite(z: Int, x: Int, y: Int): ByteArray = current { manifest ->
+        val set = manifest.tileset(7, scale = 1)
+        val join = if ('?' in set.url) '&' else '?'
+        val url = "${set.url}${join}style=7&size=2&scale=1&v=${set.version}&z=$z&x=$x&y=$y".toHttpUrl()
+        val random = SecureRandom()
+        val letters = ('a'..'z') + ('A'..'Z') + ('0'..'9')
+        val nonce = String(CharArray(16) { letters[random.nextInt(letters.size)] })
+        val key = accessKey(manifest.token, "${url.encodedPath}?${url.encodedQuery}",
+            System.currentTimeMillis() / 1000 + 4200, nonce)
+        val data = get("$url&accessKey=${percent(key)}", "satellite tile").bytes
+        if (String(data, 0, minOf(data.size, 5)) == "EMPTY") ByteArray(0) else data
+    }
+
+    /** The picture a tile names, or nothing if there is none. Not drawn yet. */
+    suspend fun picture(name: String, dark: Boolean): ByteArray = throw StatusException("picture", 404)
 }
 
 /**

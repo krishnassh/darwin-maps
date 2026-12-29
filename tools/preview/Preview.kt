@@ -56,10 +56,10 @@ fun main(a: Array<String>) {
     val look = a.getOrElse(6) { "light" }
     val w = arg(6, 1080.0).toInt(); val h = arg(7, 1920.0).toInt()
     val camera = Camera(Mercator.x(arg(1, 0.0)), Mercator.y(arg(0, 0.0)), arg(2, 2.0), arg(3, 0.0), arg(4, 0.0), if (arg(4, 0.0) > 0) h * 0.2 else 0.0, w, h, arg(8, 2.6).toFloat()).valid()
-    val apple = AppleTiles(OkHttpClient(), "en-US"); val scope = CoroutineScope(SupervisorJob()); val errors = ConcurrentHashMap<String, Int>()
+    val folder = File(System.getProperty("java.io.tmpdir"), "darwin-preview"); val files = DiskCache(folder, 500L shl 20)
+    val apple = AppleTiles(OkHttpClient(), File(folder, "apple"), TileNames::style); val scope = CoroutineScope(SupervisorJob()); val errors = ConcurrentHashMap<String, Int>()
     val dark = look != "light"
     val icons = ConcurrentHashMap<String, Picture>(); val asked = ConcurrentHashMap.newKeySet<String>()
-    val folder = File(System.getProperty("java.io.tmpdir"), "darwin-preview"); val files = DiskCache(folder, 500L shl 20)
     // With a folder of kept maps, there is nothing else: as on a phone without a connection.
     val offline = System.getProperty("offline")?.let { Offline(File(it)) }
     lateinit var map: NativeMap
@@ -73,8 +73,8 @@ fun main(a: Array<String>) {
     }, { dot((22 * camera.density).toInt()) }, { store.want(it) })
     store = TileStore(scope, if (offline == null) files else DiskCache(File(folder, "none"), 0), {
         if (offline != null) throw java.io.IOException("No connection")
-        if (it.kind == Kind.Satellite) apple.satellite(it.z, it.x, it.y) else apple.vector(it.kind.path, it.dark, it.z, it.x, it.y)
-    }, { key, data -> if (key.kind == Kind.Satellite) map.ground(key, read(data) ?: Picture.NONE) else map.tile(key, data) }, {}, { errors.merge(it.toString(), 1, Int::plus) }, offline = offline)
+        if (it.kind == Kind.Satellite) apple.satellite(it.z, it.x, it.y) else apple.vector(it.kind.path, it.z, it.x, it.y)
+    }, { key, data -> if (key.kind == Kind.Satellite) map.ground(key, read(data) ?: Picture.NONE) else map.tile(key, data) }, {}, { errors.merge(it.toString(), 1, Int::plus) }, offline = offline, ready = apple::ready)
     val route = System.getProperty("route")?.split(' ')?.map { p -> p.split(',').map { it.toDouble() } }
     map.look(camera); map.style(dark, look == "satellite", System.getProperty("nolabels") == null, System.getProperty("driving") != null)
     if (System.getProperty("bare") == null) map.markers(listOf(Marker(camera.x, camera.y, "dot")))
