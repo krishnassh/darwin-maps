@@ -23,19 +23,18 @@ import com.darwinmaps.app.map.Area
 import com.darwinmaps.app.map.Box
 import com.darwinmaps.app.objects
 import java.io.IOException
-import java.util.TimeZone
-import java.util.UUID
-import kotlin.math.roundToInt
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 
 private const val BASE = "https://maps.apple.com"
@@ -44,62 +43,54 @@ private const val BASE = "https://maps.apple.com"
 private val CATEGORIES = mapOf("gas" to "gas stations", "groceries" to "grocery stores")
 
 /**
- * The endpoints behind the web page maps.apple.com, which need no developer key. They are
- * private to Apple, and can change or stop without notice.
+ * The servers that the iPhone's Maps app asks, which need no developer key. They are private to
+ * Apple, and can change or stop without notice. What they answer is put into the shape that the
+ * pages of maps.apple.com had, which is what is read here.
  */
 class AppleMaps(
-    private val http: OkHttpClient,
+    http: OkHttpClient,
     private val language: String,
     private val region: String,
     private val backup: OpenRoutes = OpenRoutes(http, language),
+    private val dispatcher: Dispatcher = Dispatcher(http, language, region),
+    private val directions: Directions = Directions(http, language, region),
 ) {
     private var routesClosedUntil = 0L
 
-    suspend fun search(query: String, near: LatLon?, limit: Int = 20): List<Place> {
-        val centre = near ?: LatLon(0.0, 0.0)
-        val answer = post("/data/search-autocomplete", "search", JSONObject()
-            .put("q", query).put("dcc", region)
-            .put("latlong", JSONObject().put("lat", centre.lat).put("lng", centre.lon))
-            // It insists on an area. Without one to favour, give it the world.
-            .put("span", JSONObject().put("latitudeDelta", if (near == null) 180.0 else 0.05)
-                .put("longitudeDelta", if (near == null) 360.0 else 0.05))
-            // And on an ID for the request.
-            .put("analyticMetadata", tag()))
-        return places(answer, limit)
+    suspend fun search(query: String, near: LatLon?, limit: Int = 20): List<Place> = coroutineScope {
+        // Suggestions say where little more than that, and the search gives the rest.
+        val full = async { dispatcher.search(query, near, limit) }
+        val entries = dispatcher.suggest(query, near)
+        places(answer(entries, full.await()), limit)
     }
 
     /** Cities, states and countries by that name. */
-    suspend fun areas(query: String): List<Area> = areas(post("/data/search-autocomplete", "search", JSONObject()
-        .put("q", query).put("dcc", region)
-        .put("latlong", JSONObject().put("lat", 0.0).put("lng", 0.0))
-        .put("span", JSONObject().put("latitudeDelta", 180.0).put("longitudeDelta", 360.0))
-        .put("analyticMetadata", tag())))
-
-    suspend fun category(name: String, near: LatLon) = search(CATEGORIES[name] ?: name, near)
-
-    /** More about a place, or null if it has no page. */
-    suspend fun place(id: String, imperial: Boolean): PlaceDetails? {
-        val body = http.send(request("/place?auid=$id&lsp=9902").build())
-        if (body.status == 404) return null
-        if (body.status != 200) throw StatusException("place page", body.status)
-        return placePage(String(body.bytes), id, imperial)
+    suspend fun areas(query: String): List<Area> = coroutineScope {
+        val entries = dispatcher.suggest(query, null)
+        val found = entries.objects().mapNotNull { it.optJSONObject("address") }
+            .filter { it.optString("placeType") in AREAS }.map { it.optString("opaqueGeoId") }.distinct().take(8)
+        // Where each one ends is only said when it is asked for by name.
+        val full = found.map { async { dispatcher.lookup(it, listed = true) } }.awaitAll().filterNotNull()
+        areas(answer(entries, full))
     }
+
+    suspend fun category(name: String, near: LatLon) =
+        places(answer(JSONArray(), dispatcher.search(CATEGORIES[name] ?: name, near, 20)), 20)
+
+    /** More about a place, or null if Apple knows nothing of it. */
+    suspend fun place(id: String, imperial: Boolean): PlaceDetails? =
+        dispatcher.lookup(id)?.let { details(it, id, imperial) }
 
     /** What is at a point, or null if Apple can't say. */
-    suspend fun address(at: LatLon): PlaceDetails? {
-        // Without a name for the point the page comes empty.
-        val body = http.send(request("/place?coordinate=${at.lat.toBigDecimal().toPlainString()},${at.lon.toBigDecimal().toPlainString()}&name=Pin").build())
-        if (body.status != 200) throw StatusException("address page", body.status)
-        return addressPage(String(body.bytes), at)
-    }
+    suspend fun address(at: LatLon): PlaceDetails? = dispatcher.at(at)?.let { addressOf(it, at) }
 
     /** Asks Apple, and OpenStreetMap when Apple isn't giving out directions. */
     suspend fun routes(from: LatLon, to: LatLon, mode: String, avoidTolls: Boolean, avoidHighways: Boolean): List<Route> {
         if (System.currentTimeMillis() >= routesClosedUntil) {
-            // Either it answers at once or, when it won't give any, with a web page or never.
+            // It answers at once, or not at all.
             val answer = try {
                 withTimeoutOrNull(6_000) {
-                    post("/data/direction", "directions", routeRequest(from, to, mode, avoidTolls, avoidHighways, region))
+                    directions.ask(from, to, mode, avoidTolls, avoidHighways)
                 }
             } catch (e: IOException) {
                 null
@@ -122,31 +113,15 @@ class AppleMaps(
         if (System.currentTimeMillis() < routesClosedUntil) return null
         return try {
             withTimeoutOrNull(5_000) {
-                routes(post("/data/direction", "directions", routeRequest(from, to, mode, avoidTolls, avoidHighways, region)), mode)
+                routes(directions.ask(from, to, mode, avoidTolls, avoidHighways), mode)
             }?.minOfOrNull { it.seconds }
         } catch (e: IOException) {
             null
         }
     }
 
-    private fun request(path: String) = Request.Builder().url((BASE + path).toHttpUrl())
-        .header("User-Agent", USER_AGENT).header("Accept-Language", language)
-
-    private suspend fun post(path: String, what: String, body: JSONObject): JSONObject {
-        val answer = http.send(request(path).post(body.toString().toRequestBody(JSON)).build())
-        if (answer.status != 200) throw StatusException(what, answer.status)
-        return try {
-            JSONObject(String(answer.bytes))
-        } catch (e: JSONException) {
-            throw MapsException("Apple Maps has no $what to give right now")
-        }
-    }
-
     companion object {
         val JSON = "application/json".toMediaType()
-
-        private fun tag() = JSONObject()
-            .put("serviceTag", JSONObject().put("tag", UUID.randomUUID().toString()))
 
         private fun JSONObject.at(vararg path: String): JSONObject? {
             var here: JSONObject? = this
@@ -166,6 +141,11 @@ class AppleMaps(
             return if (at.lat.isNaN() || at.lon.isNaN()) null else at
         }
 
+        private fun answer(entries: JSONArray, places: List<JSONObject>) = JSONObject()
+            .put("globalResult", JSONObject().put("autocompleteResult",
+                JSONObject().put("sections", JSONArray().put(JSONObject().put("entries", entries)))))
+            .put("mapsResult", JSONArray(places.map { JSONObject().put("place", it) }))
+
         /** What was found: the suggestions in their order, then any other places. */
         fun places(answer: JSONObject, limit: Int): List<Place> {
             val full = answer.optJSONArray("mapsResult").objects().mapNotNull(::fullPlace)
@@ -184,7 +164,12 @@ class AppleMaps(
                     entry.at("highlightExtra").text("line").ifEmpty { byId[id]?.address.orEmpty() }, at,
                     byId[id]?.icon.orEmpty()))
             }
-            full.forEach(::add)
+            // An address has no ID where it is searched for, but has one where it is suggested.
+            for (place in full) {
+                val suggested = found.values.any { it.name == place.name && distanceOnEarth(
+                    it.location.lat, it.location.lon, place.location.lat, place.location.lon) < 300 }
+                if (PlaceDetails.hasPage(place.id) || !suggested) add(place)
+            }
             return found.values.toList()
         }
 
@@ -271,19 +256,12 @@ class AppleMaps(
             11 to setOf(131, 263),
         )
 
-        private val PAGE_DATA =
-            Regex("<script id=\"shell-props\" type=\"application/json\">(.*?)</script>", RegexOption.DOT_MATCHES_ALL)
         // The containment line marks the part to link, as "{s:s}Florida, US{/s:s}".
         private val LINE_MARKS = Regex("\\{/?[a-z]:[a-z]\\}")
 
-        private fun pageData(page: String) = JSONObject(PAGE_DATA.find(page)?.groupValues?.get(1)
-            ?: throw MapsException("Apple Maps has nothing on this place right now"))
-
-        /** Reads the page about a point, of which only the address matters. */
-        fun addressPage(page: String, at: LatLon): PlaceDetails? {
-            val places = pageData(page).at("initialState", "placeCache") ?: return null
-            val address = places.keys().asSequence().mapNotNull(places::optJSONObject)
-                .flatMap { it.optJSONArray("component").objects() }.flatMap { it.optJSONArray("value").objects() }
+        /** The address of a place that was found at a point. */
+        fun addressOf(place: JSONObject, at: LatLon): PlaceDetails? {
+            val address = place.optJSONArray("component").objects().flatMap { it.optJSONArray("value").objects() }
                 .firstNotNullOfOrNull { it.at("addressObject") } ?: return null
             val lines = address.optJSONArray("formattedAddressLines")
             return PlaceDetails("", category = address.text("shortAddress"),
@@ -291,10 +269,8 @@ class AppleMaps(
                 coordinates = PlaceDetails.coordinates(at.lat, at.lon))
         }
 
-        /** Reads the page about a place, which has the facts written into it. */
-        fun placePage(page: String, id: String, imperial: Boolean): PlaceDetails? {
-            val place = pageData(page).at("initialState", "placeCache", id) ?: return null
-
+        /** Reads all there is about a place. */
+        fun details(place: JSONObject, id: String, imperial: Boolean): PlaceDetails? {
             var named = false
             var zone = ""
             var usual: Week? = null
@@ -439,8 +415,13 @@ class AppleMaps(
             val rating = footer.at("ratingData")?.optJSONArray("rating").objects()
                 .firstOrNull { it.text("ratingType") != "PRICE_RANGE" }
             val note = footer.at("categoryData").name("categoryName").ifEmpty {
-                if (rating == null) "" else "★ %.1f (%,d)".format(java.util.Locale.US,
-                    rating.optDouble("score"), rating.optInt("numRatingsUsedForScore"))
+                if (rating == null) "" else {
+                    val count = rating.optInt("numRatingsUsedForScore")
+                    val score = rating.optDouble("score")
+                    // Apple's own count is of how many in a hundred liked it.
+                    if (rating.optDouble("maxScore") == 100.0) "%d%% (%,d)".format(java.util.Locale.US, score.roundToInt(), count)
+                    else "★ %.1f (%,d)".format(java.util.Locale.US, score, count)
+                }
             }
             // At a lesser rank the icon service draws only a dot.
             val icon = entry.at("poiIcon")?.let(::iconName).orEmpty().replace(RANKED, "$RANK:2")
@@ -454,34 +435,6 @@ class AppleMaps(
                 ?: return versions.firstOrNull().text("url")
             return template.text("url").replace("{w}", "$width").replace("{h}", "$height")
                 .replace("{c}", "bb").replace("{f}", "jpg")
-        }
-
-        fun routeRequest(
-            from: LatLon, to: LatLon, mode: String, avoidTolls: Boolean, avoidHighways: Boolean, region: String,
-            now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.getDefault(),
-        ): JSONObject {
-            fun location(p: LatLon): JSONObject {
-                val pad = 0.00045 // the page puts a box of about 100 m around each end
-                return JSONObject()
-                    .put("location", JSONObject().put("latitude", p.lat).put("longitude", p.lon))
-                    .put("waypointPlaceInfo", JSONObject().put("mapRegion", JSONObject()
-                        .put("southLat", p.lat - pad).put("westLng", p.lon - pad)
-                        .put("northLat", p.lat + pad).put("eastLng", p.lon + pad)
-                        .put("mapRegionSourceType", "REV_POINT_PADDED")))
-            }
-            val calendar = java.util.Calendar.getInstance(zone).apply { timeInMillis = now }
-            return JSONObject()
-                .put("locations", JSONArray().put(location(from)).put(location(to)))
-                .put("dirflg", mode)
-                .put("userPreferences",
-                    JSONObject().put("AvoidHighways", avoidHighways).put("AvoidTolls", avoidTolls))
-                .put("clientTimeInfo", JSONObject()
-                    // Apple counts from the start of 2001.
-                    .put("clientRequestTime", now / 1000 - APPLE_EPOCH)
-                    .put("clientTimezoneOffset", zone.getOffset(now) / 3_600_000.0)
-                    .put("clientHourOfDay", calendar.get(java.util.Calendar.HOUR_OF_DAY))
-                    .put("clientDayOfWeek", calendar.get(java.util.Calendar.DAY_OF_WEEK) - 1))
-                .put("analyticMetadata", tag()).put("dcc", region)
         }
 
         private val TRANSPORT = mapOf("driving" to "AUTOMOBILE", "walking" to "WALKING", "cycling" to "BICYCLE")
